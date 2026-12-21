@@ -4,148 +4,197 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>English Trainer — Vocabulary &amp; Grammar</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script>
         if (localStorage.getItem("englishTrainerTheme") === "dark") {
             document.documentElement.classList.add("dark-theme");
         }
     </script>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%233b82f6'/%3E%3Cstop offset='100%25' stop-color='%231d4ed8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='32' y='41' font-family='Segoe UI,Arial,sans-serif' font-size='28' font-weight='800' fill='%23ffffff' text-anchor='middle'%3EEN%3C/text%3E%3Ccircle cx='50' cy='15' r='5' fill='%2310b981'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="style.css?v=13">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='6' fill='%23111111'/%3E%3Crect x='4' y='4' width='56' height='56' rx='4' fill='none' stroke='%23FF4F00' stroke-width='3'/%3E%3Ctext x='32' y='41' font-family='monospace' font-size='26' font-weight='700' fill='%23F2F2EE' text-anchor='middle'%3EEN%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="style.css?v=14">
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-    <script src="script.js?v=12" defer></script>
-    <script src="theory.js?v=12" defer></script>
-    <script src="grammar.js?v=12" defer></script>
+    <script src="script.js?v=14" defer></script>
+    <script src="theory.js?v=14" defer></script>
+    <script src="grammar.js?v=14" defer></script>
 </head>
 <body>
-    <div id="app-container" class="app-container">
-        <div class="top-bar">
+    <header class="site-header">
+        <div class="header-inner">
             <div class="brand-group">
-                <svg class="brand-icon" viewBox="0 0 64 64" aria-hidden="true">
-                    <defs>
-                        <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
-                            <stop offset="0%" stop-color="#3b82f6"/>
-                            <stop offset="100%" stop-color="#1d4ed8"/>
-                        </linearGradient>
-                    </defs>
-                    <rect width="64" height="64" rx="16" fill="url(#brandGrad)"/>
-                    <text x="32" y="41" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="800" fill="#ffffff" text-anchor="middle">EN</text>
-                    <circle cx="50" cy="15" r="5" fill="#10b981"/>
-                </svg>
-                <h1 class="app-title">English Trainer</h1>
+                <span class="brand-mark" aria-hidden="true">EN</span>
+                <div class="brand-text">
+                    <h1 class="app-title">ENGLISH TRAINER</h1>
+                    <span class="brand-sub">VOCAB &middot; GRAMMAR</span>
+                </div>
             </div>
-            <div class="top-actions">
-                <button type="button" id="theme-toggle-btn" class="dict-btn theme-btn" aria-label="Перемкнути тему" title="Темна тема"></button>
-                <button id="open-dict-btn" class="dict-btn">Словник (<span id="total-dict-count">0</span>)</button>
-                <button id="open-settings-btn" class="dict-btn settings-btn">API</button>
+
+            <div class="header-right">
+                <button type="button" id="open-analytics-btn" class="streak-cell" title="Відкрити аналітику навчання">
+                    <span class="streak-cell-top">
+                        <span class="streak-dot" aria-hidden="true"></span>
+                        <span id="streak-badge" class="streak-badge">0D</span>
+                        <span class="streak-sep">/</span>
+                        <span id="daily-goal-text" class="daily-goal-text">0/20</span>
+                    </span>
+                    <span class="daily-progress-track">
+                        <span id="daily-progress-fill" class="daily-progress-fill" style="width: 0%;"></span>
+                    </span>
+                </button>
+
+                <div class="top-actions">
+                    <button type="button" id="open-dict-btn" class="grid-btn" title="Повний словник теми">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+                        <span class="btn-label">Словник</span>
+                        <span id="total-dict-count" class="btn-count">0</span>
+                    </button>
+                    <button type="button" id="open-settings-btn" class="grid-btn accent-btn" title="Налаштування Gemini API">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg>
+                        <span>API</span>
+                    </button>
+                    <button type="button" id="theme-toggle-btn" class="icon-btn theme-btn" aria-label="Перемкнути тему" title="Темна тема"></button>
+                </div>
             </div>
         </div>
 
-        <button type="button" id="open-analytics-btn" class="streak-strip" title="Відкрити аналітику навчання">
-            <div class="streak-strip-top">
-                <span id="streak-badge" class="streak-badge">🔥 0 дн.</span>
-                <span id="daily-goal-text" class="daily-goal-text">Сьогодні: 0 / 20</span>
-                <span class="streak-link">Аналітика &rsaquo;</span>
+        <nav class="main-nav-wrap" aria-label="Розділи тренажера">
+            <div class="main-nav">
+                <button type="button" class="main-nav-btn active" data-section="vocab">Словник</button>
+                <span class="nav-divider" aria-hidden="true"></span>
+                <button type="button" class="main-nav-btn" data-section="tenses">12 Часів</button>
+                <button type="button" class="main-nav-btn" data-section="passive">Пасив</button>
+                <button type="button" class="main-nav-btn" data-section="conditionals">Conditionals</button>
+                <button type="button" class="main-nav-btn" data-section="articles">Артиклі</button>
+                <button type="button" class="main-nav-btn" data-section="modals">Модальні</button>
+                <button type="button" class="main-nav-btn" data-section="phrasals">Фразові</button>
+                <span class="nav-divider" aria-hidden="true"></span>
+                <button type="button" class="main-nav-btn" data-section="theory">Теорія</button>
             </div>
-            <div class="daily-progress-track">
-                <div id="daily-progress-fill" class="daily-progress-fill" style="width: 0%;"></div>
-            </div>
-        </button>
-
-        <nav class="main-nav">
-            <button class="main-nav-btn active" data-section="vocab">Словник</button>
-            <button class="main-nav-btn" data-section="tenses">12 Часів</button>
-            <button class="main-nav-btn" data-section="passive">Пасив</button>
-            <button class="main-nav-btn" data-section="conditionals">Conditionals</button>
-            <button class="main-nav-btn" data-section="articles">Артиклі</button>
-            <button class="main-nav-btn" data-section="modals">Модальні</button>
-            <button class="main-nav-btn" data-section="phrasals">Фразові</button>
-            <button class="main-nav-btn" data-section="theory">Теорія</button>
         </nav>
+    </header>
 
+    <main id="app-container" class="app-container">
         <section id="section-vocab" class="app-section">
-            <div class="mode-switcher">
-                <button class="mode-btn active" data-mode="typing">Введення</button>
-                <button class="mode-btn" data-mode="choice">4 варіанти</button>
-                <button class="mode-btn" data-mode="flashcards">Картки</button>
+            <div class="section-controls">
+                <div class="section-header-row">
+                    <div class="section-kicker-group">
+                        <span class="tech-kicker">MODULE 01 &middot; VOCABULARY</span>
+                        <h2 class="section-subtitle">Словниковий тренажер</h2>
+                    </div>
+                    <button type="button" id="vocab-refresh-btn" class="secondary-grid-btn" title="Нові 15 слів">Оновити</button>
+                </div>
+
+                <div class="mode-switcher">
+                    <button type="button" class="mode-btn active" data-mode="typing">Введення</button>
+                    <button type="button" class="mode-btn" data-mode="choice">4 варіанти</button>
+                    <button type="button" class="mode-btn" data-mode="flashcards">Картки</button>
+                </div>
             </div>
 
-            <div id="word-card" class="card">
-                <button type="button" id="speak-word-btn" class="speak-card-btn hidden" aria-label="Прослухати вимову" title="Прослухати вимову">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M11 5L6 9H2v6h4l5 4V5zm4.54 3.46a5 5 0 0 1 0 7.08l-1.42-1.42a3 3 0 0 0 0-4.24l1.42-1.42zm2.83-2.83a9 9 0 0 1 0 12.74l-1.41-1.41a7 7 0 0 0 0-9.92l1.41-1.41z"/>
-                    </svg>
-                </button>
-                <span id="card-subword" class="card-subword hidden"></span>
-                <span id="current-word">Слово</span>
-                <small id="card-hint" class="card-hint">Натисніть на картку або Enter для перевірки</small>
-            </div>
+            <article id="word-card" class="swiss-card">
+                <div class="card-top-bar">
+                    <span id="vocab-mode-tag" class="tech-tag">VOCAB &middot; TYPING</span>
+                    <button type="button" id="speak-word-btn" class="speak-card-btn hidden" aria-label="Прослухати вимову" title="Прослухати вимову">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                        </svg>
+                    </button>
+                </div>
 
-            <div id="step-navigation" class="step-navigation">
-                <button id="prev-btn" class="nav-btn">&larr;</button>
-                <span id="step-counter" class="step-counter">1/15</span>
-                <button id="next-btn" class="nav-btn">&rarr;</button>
-            </div>
+                <div class="card-body-center">
+                    <span id="card-subword" class="card-subword hidden"></span>
+                    <span id="current-word">Слово</span>
+                </div>
+
+                <div class="card-bottom-bar">
+                    <small id="card-hint" class="card-hint">Натисніть на картку або Enter для перевірки</small>
+                </div>
+            </article>
 
             <div id="typing-wrapper" class="input-wrapper">
-                <input type="text" id="translation-input" placeholder="Введіть переклад англійською..." autocomplete="off">
+                <input type="text" id="translation-input" class="swiss-input" placeholder="Введіть переклад англійською..." autocomplete="off" spellcheck="false">
             </div>
 
             <div id="choice-wrapper" class="choice-grid hidden"></div>
 
             <div id="flashcard-actions" class="flashcard-actions hidden">
-                <button id="repeat-card-btn" class="flash-btn repeat-btn">Повторити</button>
-                <button id="know-card-btn" class="flash-btn know-btn">Знаю</button>
+                <button type="button" id="repeat-card-btn" class="action-btn repeat-btn">Повторити</button>
+                <button type="button" id="know-card-btn" class="action-btn know-btn">Знаю</button>
             </div>
 
             <div id="validation-error" class="error-message"></div>
 
-            <div class="stats-section">
-                <h3 class="stats-title">Статистика</h3>
-                <div class="stats-counters">
-                    <div class="stat-item correct"><span id="correct-label">Вірно</span><strong id="correct-count">0</strong></div>
-                    <div class="stat-item wrong"><span id="wrong-label">Невірно</span><strong id="wrong-count">0</strong></div>
+            <div class="round-footer-bar">
+                <div id="step-navigation" class="step-navigation">
+                    <button type="button" id="prev-btn" class="nav-btn" aria-label="Попереднє слово">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="m15 18-6-6 6-6"/></svg>
+                    </button>
+                    <span id="step-counter" class="step-counter">01 / 15</span>
+                    <button type="button" id="next-btn" class="nav-btn" aria-label="Наступне слово">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="m9 18 6-6-6-6"/></svg>
+                    </button>
+                </div>
+
+                <div class="inline-stats" aria-label="Статистика раунду">
+                    <span class="inline-stat correct">
+                        <span id="correct-label" class="stat-label">Вірно</span>
+                        <strong id="correct-count">0</strong>
+                    </span>
+                    <span class="inline-stat wrong">
+                        <span id="wrong-label" class="stat-label">Невірно</span>
+                        <strong id="wrong-count">0</strong>
+                    </span>
                 </div>
             </div>
         </section>
 
         <section id="section-grammar" class="app-section hidden">
-            <div class="grammar-controls">
-                <div class="grammar-header-row">
-                    <h2 id="grammar-section-title" class="section-subtitle">12 Часів (Active)</h2>
-                    <button id="generate-grammar-btn" class="primary-small-btn">Нові речення</button>
+            <div class="section-controls">
+                <div class="section-header-row">
+                    <div class="section-kicker-group">
+                        <span id="grammar-kicker" class="tech-kicker">MODULE 02 &middot; GRAMMAR</span>
+                        <h2 id="grammar-section-title" class="section-subtitle">12 Часів (Active)</h2>
+                    </div>
+                    <button type="button" id="generate-grammar-btn" class="primary-btn">Нові речення</button>
                 </div>
 
                 <select id="grammar-topic-select" class="topic-select"></select>
 
                 <div class="mode-switcher">
-                    <button class="grammar-mode-btn active" data-grammar-mode="choice">4 варіанти</button>
-                    <button class="grammar-mode-btn" data-grammar-mode="typing">Введення</button>
+                    <button type="button" class="grammar-mode-btn active" data-grammar-mode="choice">4 варіанти</button>
+                    <button type="button" class="grammar-mode-btn" data-grammar-mode="typing">Введення</button>
                 </div>
             </div>
 
             <div id="grammar-api-notice" class="api-notice hidden">
                 <p>Для генерації унікальних речень вкажіть свій ключ Gemini API. Він зберігається лише у вашому браузері.</p>
-                <button id="open-settings-inline-btn" class="restart-btn">Налаштувати Gemini API</button>
+                <button type="button" id="open-settings-inline-btn" class="primary-btn">Налаштувати Gemini API</button>
             </div>
 
             <div id="grammar-workspace" class="grammar-workspace">
-                <div id="grammar-card" class="card grammar-card">
-                    <span id="grammar-tag" class="grammar-tag hidden"></span>
-                    <span id="grammar-sentence" class="grammar-sentence">Натисніть «Нові речення» для старту</span>
-                    <small id="grammar-hint" class="card-hint">Оберіть правильний варіант для пропуску</small>
-                </div>
+                <article id="grammar-card" class="swiss-card grammar-card">
+                    <div class="card-top-bar">
+                        <span id="grammar-tag" class="tech-tag accent-tag hidden"></span>
+                        <span id="grammar-mode-badge" class="tech-tag">CHOICE</span>
+                    </div>
 
-                <div class="step-navigation">
-                    <button id="grammar-prev-btn" class="nav-btn">&larr;</button>
-                    <span id="grammar-step-counter" class="step-counter">0/0</span>
-                    <button id="grammar-next-btn" class="nav-btn">&rarr;</button>
-                </div>
+                    <div class="card-body-left">
+                        <span id="grammar-sentence" class="grammar-sentence">Натисніть «Нові речення» для старту</span>
+                    </div>
+
+                    <div class="card-bottom-bar">
+                        <small id="grammar-hint" class="card-hint">Оберіть правильний варіант для пропуску</small>
+                    </div>
+                </article>
 
                 <div id="grammar-choice-wrapper" class="choice-grid"></div>
 
-                <div id="grammar-typing-wrapper" class="input-wrapper grammar-typing-row hidden">
-                    <input type="text" id="grammar-input" placeholder="Впишіть пропущену форму..." autocomplete="off">
-                    <button id="grammar-check-btn" class="check-btn">Перевірити</button>
+                <div id="grammar-typing-wrapper" class="grammar-typing-row hidden">
+                    <input type="text" id="grammar-input" class="swiss-input" placeholder="Впишіть пропущену форму..." autocomplete="off" spellcheck="false">
+                    <button type="button" id="grammar-check-btn" class="primary-btn">Перевірити</button>
                 </div>
 
                 <div id="grammar-error" class="error-message"></div>
@@ -156,61 +205,87 @@
                     <p id="grammar-feedback-explanation" class="feedback-explanation"></p>
                 </div>
 
-                <div class="stats-section">
-                    <h3 class="stats-title">Статистика раунду</h3>
-                    <div class="stats-counters">
-                        <div class="stat-item correct"><span>Вірно</span><strong id="grammar-correct-count">0</strong></div>
-                        <div class="stat-item wrong"><span>Невірно</span><strong id="grammar-wrong-count">0</strong></div>
+                <div class="round-footer-bar">
+                    <div class="step-navigation">
+                        <button type="button" id="grammar-prev-btn" class="nav-btn" aria-label="Попереднє речення">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="m15 18-6-6 6-6"/></svg>
+                        </button>
+                        <span id="grammar-step-counter" class="step-counter">00 / 00</span>
+                        <button type="button" id="grammar-next-btn" class="nav-btn" aria-label="Наступне речення">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="m9 18 6-6-6-6"/></svg>
+                        </button>
+                    </div>
+
+                    <div class="inline-stats" aria-label="Статистика раунду">
+                        <span class="inline-stat correct">
+                            <span class="stat-label">Вірно</span>
+                            <strong id="grammar-correct-count">0</strong>
+                        </span>
+                        <span class="inline-stat wrong">
+                            <span class="stat-label">Невірно</span>
+                            <strong id="grammar-wrong-count">0</strong>
+                        </span>
                     </div>
                 </div>
             </div>
         </section>
 
         <section id="section-theory" class="app-section hidden">
-            <div class="mode-switcher theory-switcher">
-                <button class="theory-tab-btn active" data-theory="tenses">12 Часів</button>
-                <button class="theory-tab-btn" data-theory="passive">Пасив</button>
-                <button class="theory-tab-btn" data-theory="conditionals">Conditionals</button>
-                <button class="theory-tab-btn" data-theory="articles">Артиклі</button>
-                <button class="theory-tab-btn" data-theory="modals">Модальні</button>
-                <button class="theory-tab-btn" data-theory="phrasals">Фразові</button>
+            <div class="section-controls">
+                <div class="section-kicker-group">
+                    <span class="tech-kicker">REFERENCE &middot; GRAMMAR TABLES</span>
+                    <h2 class="section-subtitle">Довідник правил</h2>
+                </div>
+                <div class="mode-switcher theory-switcher">
+                    <button type="button" class="theory-tab-btn active" data-theory="tenses">12 Часів</button>
+                    <button type="button" class="theory-tab-btn" data-theory="passive">Пасив</button>
+                    <button type="button" class="theory-tab-btn" data-theory="conditionals">Conditionals</button>
+                    <button type="button" class="theory-tab-btn" data-theory="articles">Артиклі</button>
+                    <button type="button" class="theory-tab-btn" data-theory="modals">Модальні</button>
+                    <button type="button" class="theory-tab-btn" data-theory="phrasals">Фразові</button>
+                </div>
             </div>
             <div id="theory-content" class="theory-content"></div>
         </section>
-    </div>
+    </main>
 
     <div id="result-modal" class="modal-overlay">
         <div class="modal-content">
+            <span class="tech-kicker modal-kicker">SESSION REPORT</span>
             <h2>Ваш результат</h2>
             <p id="modal-score" class="modal-score"></p>
             <p id="modal-level" class="modal-level"></p>
             <div id="mistakes-wrapper" class="mistakes-wrapper">
-                <h4 id="mistakes-title" class="mistakes-title">Робота над помилками:</h4>
+                <h4 id="mistakes-title" class="mistakes-title">Робота над помилками</h4>
                 <div id="mistakes-list" class="mistakes-list"></div>
             </div>
-            <button id="restart-btn" class="restart-btn">Спробувати знову (нові 15 слів)</button>
+            <button type="button" id="restart-btn" class="primary-btn full-width">Спробувати знову (нові 15 слів)</button>
         </div>
     </div>
 
     <div id="grammar-result-modal" class="modal-overlay">
         <div class="modal-content">
+            <span class="tech-kicker modal-kicker">GRAMMAR REPORT</span>
             <h2>Результат граматики</h2>
             <p id="grammar-modal-score" class="modal-score"></p>
             <p id="grammar-modal-level" class="modal-level"></p>
             <div id="grammar-mistakes-wrapper" class="mistakes-wrapper">
-                <h4 class="mistakes-title">Розбір помилок:</h4>
+                <h4 class="mistakes-title">Розбір помилок</h4>
                 <div id="grammar-mistakes-list" class="mistakes-list"></div>
             </div>
-            <button id="grammar-restart-btn" class="restart-btn">Згенерувати нові речення</button>
-            <button id="grammar-close-result-btn" class="secondary-btn">Закрити</button>
+            <button type="button" id="grammar-restart-btn" class="primary-btn full-width">Згенерувати нові речення</button>
+            <button type="button" id="grammar-close-result-btn" class="secondary-btn">Закрити</button>
         </div>
     </div>
 
     <div id="dictionary-modal" class="modal-overlay">
         <div class="modal-content dict-modal-content">
             <div class="dict-modal-header">
-                <h2>Повний словник теми</h2>
-                <button id="close-dict-btn" class="close-modal-btn">&times;</button>
+                <div>
+                    <span class="tech-kicker">INDEX</span>
+                    <h2>Повний словник теми</h2>
+                </div>
+                <button type="button" id="close-dict-btn" class="close-modal-btn" aria-label="Закрити">&times;</button>
             </div>
             <input type="text" id="dict-search" class="dict-search-input" placeholder="Пошук слова (укр або англ)...">
             <div id="dictionary-list" class="dictionary-list"></div>
@@ -220,8 +295,11 @@
     <div id="settings-modal" class="modal-overlay">
         <div class="modal-content settings-modal-content">
             <div class="dict-modal-header">
-                <h2>Налаштування Gemini API</h2>
-                <button id="close-settings-btn" class="close-modal-btn">&times;</button>
+                <div>
+                    <span class="tech-kicker">CONFIG</span>
+                    <h2>Налаштування Gemini API</h2>
+                </div>
+                <button type="button" id="close-settings-btn" class="close-modal-btn" aria-label="Закрити">&times;</button>
             </div>
             <div class="settings-form">
                 <label class="settings-label" for="api-key-input">Gemini API Key (зберігається локально)</label>
@@ -239,7 +317,7 @@
 
                 <div class="history-info-row">
                     <span>Пройдено унікальних речень: <strong id="seen-sentences-count">0</strong></span>
-                    <button id="clear-history-btn" class="danger-link-btn">Очистити історію</button>
+                    <button type="button" id="clear-history-btn" class="danger-link-btn">Очистити історію</button>
                 </div>
 
                 <div id="grammar-usage-bar" class="usage-bar hidden">
@@ -255,7 +333,7 @@
                 </div>
 
                 <div id="settings-status" class="settings-status"></div>
-                <button id="save-settings-btn" class="restart-btn">Зберегти налаштування</button>
+                <button type="button" id="save-settings-btn" class="primary-btn full-width">Зберегти налаштування</button>
             </div>
         </div>
     </div>
@@ -263,41 +341,44 @@
     <div id="analytics-modal" class="modal-overlay">
         <div class="modal-content settings-modal-content">
             <div class="dict-modal-header">
-                <h2>Статистика та серії</h2>
-                <button type="button" id="close-analytics-btn" class="close-modal-btn">&times;</button>
+                <div>
+                    <span class="tech-kicker">TELEMETRY</span>
+                    <h2>Статистика та серії</h2>
+                </div>
+                <button type="button" id="close-analytics-btn" class="close-modal-btn" aria-label="Закрити">&times;</button>
             </div>
 
             <div class="analytics-kpi-grid">
                 <div class="kpi-card">
-                    <span class="kpi-label">Серія днів</span>
+                    <span class="kpi-label">СЕРІЯ ДНІВ</span>
                     <strong id="kpi-current-streak" class="kpi-value">0</strong>
                     <span id="kpi-best-streak" class="kpi-sub">Рекорд: 0 дн.</span>
                 </div>
                 <div class="kpi-card">
-                    <span class="kpi-label">Сьогодні</span>
+                    <span class="kpi-label">СЬОГОДНІ</span>
                     <strong id="kpi-today-count" class="kpi-value">0 / 20</strong>
                     <span id="kpi-today-status" class="kpi-sub">Денна ціль</span>
                 </div>
                 <div class="kpi-card">
-                    <span class="kpi-label">Точність</span>
+                    <span class="kpi-label">ТОЧНІСТЬ</span>
                     <strong id="kpi-accuracy" class="kpi-value">0%</strong>
                     <span id="kpi-total-answered" class="kpi-sub">Усього: 0</span>
                 </div>
             </div>
 
             <div class="analytics-chart-card">
-                <div class="analytics-section-title">Активність за останні 7 днів</div>
+                <div class="analytics-section-title">АКТИВНІСТЬ ЗА 7 ДНІВ</div>
                 <div id="analytics-week-chart" class="week-chart"></div>
             </div>
 
             <div class="analytics-breakdown">
                 <div class="breakdown-row">
                     <span>Словник</span>
-                    <strong id="breakdown-vocab">0 відповідей • 0%</strong>
+                    <strong id="breakdown-vocab">0 відповідей &middot; 0%</strong>
                 </div>
                 <div class="breakdown-row">
                     <span>Граматика</span>
-                    <strong id="breakdown-grammar">0 відповідей • 0%</strong>
+                    <strong id="breakdown-grammar">0 відповідей &middot; 0%</strong>
                 </div>
             </div>
 
@@ -308,6 +389,3 @@
     </div>
 </body>
 </html>
-
-
-                

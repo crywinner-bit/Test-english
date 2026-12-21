@@ -2,9 +2,10 @@ const SHEET_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR1sejaorscaa
 const TEST_SIZE = 15;
 const CHOICE_COUNT = 4;
 const THEME_STORAGE_KEY = "englishTrainerTheme";
-const SPEAKER_ICON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5zm4.54 3.46a5 5 0 0 1 0 7.08l-1.42-1.42a3 3 0 0 0 0-4.24l1.42-1.42zm2.83-2.83a9 9 0 0 1 0 12.74l-1.41-1.41a7 7 0 0 0 0-9.92l1.41-1.41z"/></svg>';
-const MOON_ICON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>';
-const SUN_ICON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-5h-1v3h2V2h-1zm0 17h-1v3h2v-3h-1zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42-2.12-2.12zm12.02 12.02 1.42-1.42 2.12 2.12-1.42 1.42-2.12-2.12zM2 11v2h3v-2H2zm17 0v2h3v-2h-3zM4.22 18.36l2.12-2.12 1.42 1.42-2.12 2.12-1.42-1.42zm12.02-12.02 2.12-2.12 1.42 1.42-2.12 2.12-1.42-1.42z"/></svg>';
+const SPEAKER_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+const MOON_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+const SUN_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+
 window.TrainerAnalytics = (function () {
     const STORAGE_KEY = "englishTrainerAnalyticsV1";
     const DAILY_GOAL = 20;
@@ -105,10 +106,10 @@ window.TrainerAnalytics = (function () {
         const progressPct = Math.min(100, Math.round((todayTotal / DAILY_GOAL) * 100));
 
         const $badge = $("#streak-badge");
-        $badge.text(`🔥 ${streaks.current} дн.`);
+        $badge.text(`${streaks.current}D`);
         $badge.toggleClass("inactive", streaks.current === 0);
 
-        $("#daily-goal-text").text(`Сьогодні: ${todayTotal} / ${DAILY_GOAL}`);
+        $("#daily-goal-text").text(`${todayTotal}/${DAILY_GOAL}`);
         $("#daily-progress-fill").css("width", progressPct + "%");
     }
 
@@ -126,8 +127,8 @@ window.TrainerAnalytics = (function () {
         $("#kpi-accuracy").text(formatPct(state.totals.correct, state.totals.total));
         $("#kpi-total-answered").text(`Усього: ${state.totals.total}`);
 
-        $("#breakdown-vocab").text(`${state.totals.vocabTotal} відповідей • ${formatPct(state.totals.vocabCorrect, state.totals.vocabTotal)}`);
-        $("#breakdown-grammar").text(`${state.totals.grammarTotal} відповідей • ${formatPct(state.totals.grammarCorrect, state.totals.grammarTotal)}`);
+        $("#breakdown-vocab").text(`${state.totals.vocabTotal} відповідей · ${formatPct(state.totals.vocabCorrect, state.totals.vocabTotal)}`);
+        $("#breakdown-grammar").text(`${state.totals.grammarTotal} відповідей · ${formatPct(state.totals.grammarCorrect, state.totals.grammarTotal)}`);
 
         const days = [];
         let maxCount = DAILY_GOAL;
@@ -200,11 +201,11 @@ window.TrainerAnalytics = (function () {
 
         $("#open-analytics-btn").on("click", function () {
             renderModal();
-            $("#analytics-modal").css("display", "flex").hide().fadeIn(200);
+            $("#analytics-modal").css("display", "flex").hide().fadeIn(180);
         });
 
         $("#close-analytics-btn").on("click", function () {
-            $("#analytics-modal").fadeOut(200);
+            $("#analytics-modal").fadeOut(180);
         });
 
         $("#reset-analytics-btn").on("click", function () {
@@ -238,6 +239,10 @@ $(document).ready(async function () {
     let hasRevealedCard = false;
     let autoNextTimer = null;
     let preferredEnglishVoice = null;
+
+    function padTwo(num) {
+        return String(num).padStart(2, "0");
+    }
 
     function syncThemeButton() {
         const isDark = document.documentElement.classList.contains("dark-theme");
@@ -313,7 +318,10 @@ $(document).ready(async function () {
 
     function switchMainSection(sectionName) {
         $(".main-nav-btn").removeClass("active");
-        $(`.main-nav-btn[data-section="${sectionName}"]`).addClass("active");
+        const $activeTab = $(`.main-nav-btn[data-section="${sectionName}"]`).addClass("active");
+        if ($activeTab.length && typeof $activeTab[0].scrollIntoView === "function") {
+            $activeTab[0].scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+        }
 
         $("#section-vocab, #section-grammar, #section-theory").addClass("hidden");
         $("#app-container").toggleClass("wide-container", sectionName === "theory");
@@ -331,6 +339,15 @@ $(document).ready(async function () {
 
     $(".main-nav-btn").click(function () {
         switchMainSection($(this).data("section"));
+    });
+
+    $(".modal-overlay").on("click", function (event) {
+        if (event.target === this) {
+            if (this.id === "dictionary-modal" && "speechSynthesis" in window) {
+                window.speechSynthesis.cancel();
+            }
+            $(this).fadeOut(180);
+        }
     });
 
     async function loadWordsFromSheet() {
@@ -404,6 +421,13 @@ $(document).ready(async function () {
         $("#prev-btn, #next-btn").toggleClass("hidden", isFlashcards);
         $("#correct-label").text(isFlashcards ? "Вивчено" : "Вірно");
         $("#wrong-label").text(isFlashcards ? "Повторень" : "Невірно");
+
+        const modeLabels = {
+            typing: "VOCAB · TYPING",
+            choice: "VOCAB · 4 CHOICE",
+            flashcards: "VOCAB · FLASHCARDS"
+        };
+        $("#vocab-mode-tag").text(modeLabels[currentMode] || "VOCAB");
     }
 
     async function startGame(shouldReloadSheet = true) {
@@ -448,7 +472,7 @@ $(document).ready(async function () {
 
         $("#correct-count").text(correctCount);
         $("#wrong-count").text(wrongCount);
-        $("#result-modal").fadeOut(200);
+        $("#result-modal").fadeOut(180);
         showWord();
     }
 
@@ -461,8 +485,10 @@ $(document).ready(async function () {
         const isAnswered = cardStates[currentIndex] !== null;
         const selectedAnswer = userAnswers[currentIndex];
 
-        options.forEach(option => {
-            const $button = $("<button>").addClass("choice-btn").text(option);
+        options.forEach((option, idx) => {
+            const $button = $("<button>").attr("type", "button").addClass("choice-btn");
+            $button.append($("<span>").addClass("choice-key").text(padTwo(idx + 1)));
+            $button.append($("<span>").addClass("choice-text").text(option));
 
             if (isAnswered) {
                 $button.prop("disabled", true);
@@ -502,7 +528,7 @@ $(document).ready(async function () {
             $("#validation-error").text("Правильно: " + currentWord.en);
             cardStates[currentIndex] = false;
         }
-window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: isCorrect });
+        window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: isCorrect });
 
         updateCardSpeakButton(currentWord.en);
         renderChoiceButtons();
@@ -528,8 +554,8 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: isCorrect }
             hasRevealedCard = false;
 
             $("#current-word").text(currentWord.ua);
-            $("#card-hint").text("Натисніть на картку, щоб побачити переклад");
-            $("#step-counter").text(`Вивчено: ${correctCount}/${currentTestSize} (залишилось: ${flashcardQueue.length})`);
+            $("#card-hint").text("Натисніть на картку або Space, щоб побачити переклад");
+            $("#step-counter").text(`${padTwo(correctCount)} / ${padTwo(currentTestSize)} · LEFT ${padTwo(flashcardQueue.length)}`);
             $("#flashcard-actions").addClass("hidden");
             updateCardSpeakButton("");
             return;
@@ -539,7 +565,7 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: isCorrect }
         const isAnswered = cardStates[currentIndex] !== null;
 
         $("#current-word").text(currentWord.ua);
-        $("#step-counter").text((currentIndex + 1) + "/" + currentTestSize);
+        $("#step-counter").text(padTwo(currentIndex + 1) + " / " + padTwo(currentTestSize));
         updateCardSpeakButton(isAnswered ? currentWord.en : "");
 
         if (currentMode === "typing") {
@@ -559,7 +585,7 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: isCorrect }
         }
 
         if (currentMode === "choice") {
-            $("#card-hint").text("Оберіть правильний переклад нижче");
+            $("#card-hint").text("Оберіть правильний переклад нижче (клавіші 1–4)");
             if (cardStates[currentIndex] === true) {
                 $("#word-card").addClass("card-correct");
             } else if (cardStates[currentIndex] === false) {
@@ -588,7 +614,7 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: isCorrect }
             $("#word-card").removeClass("card-flipped");
             $("#card-subword").text("").addClass("hidden");
             $("#current-word").text(currentWord.ua);
-            $("#card-hint").text("Натисніть на картку, щоб побачити переклад");
+            $("#card-hint").text("Натисніть на картку або Space, щоб побачити переклад");
             updateCardSpeakButton("");
         }
     }
@@ -639,7 +665,7 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: isCorrect }
             $("#validation-error").text("Правильно: " + testWords[currentIndex].en);
             cardStates[currentIndex] = false;
         }
-window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: answer === correctEn });
+        window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: answer === correctEn });
 
         updateCardSpeakButton(testWords[currentIndex].en);
 
@@ -659,7 +685,7 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: answer === 
         flashcardQueue.shift();
         correctCount++;
         $("#correct-count").text(correctCount);
-window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: true });
+        window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: true });
 
         if (flashcardQueue.length === 0) {
             showResults();
@@ -675,7 +701,7 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: true });
         flashcardQueue.push(repeatedWord);
         wrongCount++;
         $("#wrong-count").text(wrongCount);
-window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
+        window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
 
         const existingRepeat = flashcardRepeats.get(repeatedWord.en);
         if (existingRepeat) {
@@ -704,6 +730,10 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
         startGame(false);
     });
 
+    $("#vocab-refresh-btn").click(function () {
+        startGame(true);
+    });
+
     $("#translation-input").on("keydown", function (e) {
         if (e.key === "Enter" && currentMode === "typing") {
             $("#word-card").click();
@@ -726,30 +756,62 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
         }
     });
 
+    $(document).on("keydown", function (e) {
+        if ($("#section-vocab").hasClass("hidden") || testWords.length === 0) return;
+        if ($(".modal-overlay:visible").length > 0) return;
+
+        const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
+        if (tag === "input" || tag === "textarea" || tag === "select") return;
+
+        if (currentMode === "flashcards") {
+            if (e.code === "Space") {
+                e.preventDefault();
+                toggleFlashcard();
+            }
+            return;
+        }
+
+        if (e.key === "ArrowRight" && currentIndex < currentTestSize - 1) {
+            clearTimeout(autoNextTimer);
+            currentIndex++;
+            showWord();
+        } else if (e.key === "ArrowLeft" && currentIndex > 0) {
+            clearTimeout(autoNextTimer);
+            currentIndex--;
+            showWord();
+        } else if (currentMode === "choice" && ["1", "2", "3", "4"].includes(e.key) && cardStates[currentIndex] === null) {
+            const idx = Number(e.key) - 1;
+            const opts = choiceOptions[currentIndex];
+            if (opts && opts[idx] !== undefined) {
+                handleChoiceSelection(opts[idx]);
+            }
+        }
+    });
+
     function showResults() {
         const $mistakesList = $("#mistakes-list");
         const $mistakesWrapper = $("#mistakes-wrapper");
         $mistakesList.empty();
-        $(".no-mistakes").remove();
+        $("#result-modal .no-mistakes").remove();
 
         if (currentMode === "flashcards") {
             $("#modal-score").text(`Вивчено всі ${currentTestSize} слів (повторень: ${wrongCount})`);
 
             if (wrongCount === 0) {
-                $("#modal-level").text("Ідеально! Усі слова з першого разу").css("color", "#10b981");
+                $("#modal-level").text("Ідеально! Усі слова з першого разу").css("color", "var(--ok)");
             } else if (wrongCount <= 5) {
-                $("#modal-level").text("Чудовий результат!").css("color", "#3b82f6");
+                $("#modal-level").text("Чудовий результат!").css("color", "var(--accent)");
             } else {
-                $("#modal-level").text("Сесію завершено! Варто закріпити слова").css("color", "#f59e0b");
+                $("#modal-level").text("Сесію завершено! Варто закріпити слова").css("color", "var(--warn)");
             }
 
             if (flashcardRepeats.size > 0) {
-                $("#mistakes-title").text("Слова, які поверталися на повтор:");
+                $("#mistakes-title").text("Слова, які поверталися на повтор");
                 flashcardRepeats.forEach(item => {
                     const $row = $("<div>").addClass("mistake-item");
                     $row.append($("<span>").addClass("mistake-ua").text(item.ua));
                     $row.append($("<span>").addClass("mistake-repeat").text(`Повторень: ${item.count}`));
-                    $row.append($("<span>").addClass("mistake-correct").text("-> " + item.en));
+                    $row.append($("<span>").addClass("mistake-correct").text("→ " + item.en));
                     $mistakesList.append($row);
                 });
                 $mistakesWrapper.show();
@@ -758,7 +820,7 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
                 $("<div class='no-mistakes'>Жодного повторення! Відмінна пам'ять!</div>").insertBefore("#restart-btn");
             }
 
-            $("#result-modal").css("display", "flex").hide().fadeIn(300);
+            $("#result-modal").css("display", "flex").hide().fadeIn(220);
             return;
         }
 
@@ -766,16 +828,16 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
         $("#modal-score").text(`Вірно: ${correctCount} з ${currentTestSize} (${percentage}%)`);
 
         if (percentage >= 85) {
-            $("#modal-level").text("Рівень: Advanced (Відмінно!)").css("color", "#10b981");
+            $("#modal-level").text("Рівень: Advanced (Відмінно!)").css("color", "var(--ok)");
         } else if (percentage >= 65) {
-            $("#modal-level").text("Рівень: Intermediate (Добре)").css("color", "#3b82f6");
+            $("#modal-level").text("Рівень: Intermediate (Добре)").css("color", "var(--accent)");
         } else if (percentage >= 45) {
-            $("#modal-level").text("Рівень: Elementary (Задовільно)").css("color", "#f59e0b");
+            $("#modal-level").text("Рівень: Elementary (Задовільно)").css("color", "var(--warn)");
         } else {
-            $("#modal-level").text("Рівень: Beginner (Варто повторити слова)").css("color", "#ef4444");
+            $("#modal-level").text("Рівень: Beginner (Варто повторити слова)").css("color", "var(--bad)");
         }
 
-        $("#mistakes-title").text("Робота над помилками:");
+        $("#mistakes-title").text("Робота над помилками");
         let hasMistakes = false;
         for (let i = 0; i < currentTestSize; i++) {
             if (cardStates[i] === false) {
@@ -783,7 +845,7 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
                 const $row = $("<div>").addClass("mistake-item");
                 $row.append($("<span>").addClass("mistake-ua").text(testWords[i].ua));
                 $row.append($("<span>").addClass("mistake-user").text(userAnswers[i]));
-                $row.append($("<span>").addClass("mistake-correct").text("-> " + testWords[i].en));
+                $row.append($("<span>").addClass("mistake-correct").text("→ " + testWords[i].en));
                 $mistakesList.append($row);
             }
         }
@@ -795,7 +857,7 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
             $("<div class='no-mistakes'>Жодної помилки! Ідеальний результат!</div>").insertBefore("#restart-btn");
         }
 
-        $("#result-modal").css("display", "flex").hide().fadeIn(300);
+        $("#result-modal").css("display", "flex").hide().fadeIn(220);
     }
 
     function renderDictionary(filterText = "") {
@@ -836,14 +898,14 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
     $("#open-dict-btn").click(function () {
         $("#dict-search").val("");
         renderDictionary();
-        $("#dictionary-modal").css("display", "flex").hide().fadeIn(250);
+        $("#dictionary-modal").css("display", "flex").hide().fadeIn(180);
     });
 
     $("#close-dict-btn").click(function () {
         if ("speechSynthesis" in window) {
             window.speechSynthesis.cancel();
         }
-        $("#dictionary-modal").fadeOut(200);
+        $("#dictionary-modal").fadeOut(180);
     });
 
     $("#dict-search").on("input", function () {
@@ -853,7 +915,7 @@ window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
     $("#restart-btn").click(function () {
         startGame(true);
     });
-window.TrainerAnalytics.initUI();
 
+    window.TrainerAnalytics.initUI();
     await startGame(true);
 });

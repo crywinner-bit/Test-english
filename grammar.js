@@ -31,8 +31,28 @@ const CONTEXT_THEMES = [
     "urban transport", "renewable energy", "cybersecurity", "literature"
 ];
 
+const GRAMMAR_LIST_SCHEMA = {
+    type: "ARRAY",
+    items: {
+        type: "OBJECT",
+        properties: {
+            sentence: { type: "STRING" },
+            answer: { type: "STRING" },
+            options: {
+                type: "ARRAY",
+                items: { type: "STRING" }
+            },
+            tag: { type: "STRING" },
+            translation: { type: "STRING" },
+            explanation: { type: "STRING" }
+        },
+        required: ["sentence", "answer", "options", "tag", "translation", "explanation"]
+    }
+};
+
 const GRAMMAR_SECTIONS = {
     tenses: {
+        kicker: "MODULE 02 · TENSES",
         title: "12 Часів (Active Voice)",
         topics: [
             { value: "all12", label: "Усі 12 часів (Мікс)" },
@@ -57,6 +77,7 @@ const GRAMMAR_SECTIONS = {
         ]
     },
     passive: {
+        kicker: "MODULE 03 · PASSIVE",
         title: "Пасивний стан (Passive Voice)",
         topics: [
             { value: "main8Passive", label: "8 основних часів Passive (Мікс)" },
@@ -73,6 +94,7 @@ const GRAMMAR_SECTIONS = {
         ]
     },
     conditionals: {
+        kicker: "MODULE 04 · CONDITIONALS",
         title: "Умовні речення (Conditionals)",
         topics: [
             { value: "allConditionals", label: "Усі типи Conditionals (Мікс)" },
@@ -84,6 +106,7 @@ const GRAMMAR_SECTIONS = {
         ]
     },
     articles: {
+        kicker: "MODULE 05 · ARTICLES",
         title: "Артиклі (a / an / the / -)",
         topics: [
             { value: "allArticles", label: "Усі випадки артиклів (Мікс)" },
@@ -95,6 +118,7 @@ const GRAMMAR_SECTIONS = {
         ]
     },
     modals: {
+        kicker: "MODULE 06 · MODALS",
         title: "Модальні дієслова (Modals)",
         topics: [
             { value: "allModals", label: "Усі модальні дієслова (Мікс)" },
@@ -106,6 +130,7 @@ const GRAMMAR_SECTIONS = {
         ]
     },
     phrasals: {
+        kicker: "MODULE 07 · PHRASAL VERBS",
         title: "Фразові дієслова (Phrasal Verbs)",
         topics: [
             { value: "allPhrasals", label: "Популярні фразові дієслова (Мікс B1–B2)" },
@@ -157,6 +182,10 @@ $(document).ready(function () {
     let userAnswers = [];
     let isLoading = false;
 
+    function padTwo(num) {
+        return String(num).padStart(2, "0");
+    }
+
     function getApiKey() {
         return (localStorage.getItem(STORAGE_API_KEY) || "").trim();
     }
@@ -178,11 +207,14 @@ $(document).ready(function () {
         return "minimal";
     }
 
-    function buildGenerationConfig(thinkingLevel) {
+    function buildGenerationConfig(thinkingLevel, responseSchema) {
         const config = {
-            temperature: 0.95,
+            temperature: 0.85,
             responseMimeType: "application/json"
         };
+        if (responseSchema) {
+            config.responseSchema = responseSchema;
+        }
         if (thinkingLevel) {
             config.thinkingConfig = {
                 thinkingLevel: thinkingLevel
@@ -410,8 +442,9 @@ $(document).ready(function () {
         const config = GRAMMAR_SECTIONS[sectionKey];
         if (!config) return;
 
+        $("#grammar-kicker").text(config.kicker || "GRAMMAR");
         $("#grammar-section-title").text(config.title);
-        const $select =$("#grammar-topic-select");
+        const $select = $("#grammar-topic-select");
         $select.empty();
 
         config.topics.forEach(topic => {
@@ -594,7 +627,7 @@ $(document).ready(function () {
         return parsed;
     }
 
-    async function sendGenerateRequest(endpoint, apiKey, promptText, thinkingLevel) {
+    async function sendGenerateRequest(endpoint, apiKey, promptText, thinkingLevel, responseSchema) {
         const response = await fetch(endpoint, {
             method: "POST",
             headers: {
@@ -606,7 +639,7 @@ $(document).ready(function () {
                     role: "user",
                     parts: [{ text: promptText }]
                 }],
-                generationConfig: buildGenerationConfig(thinkingLevel)
+                generationConfig: buildGenerationConfig(thinkingLevel, responseSchema)
             })
         });
 
@@ -658,21 +691,31 @@ $(document).ready(function () {
             const endpoint = ["https:", "", API_HOST, "v1beta", "models", encodeURIComponent(modelName) + ":generateContent"].join("/");
             const promptText = buildPrompt(activeGrammarSection, topicValue, seenList);
             let appliedThinkingLevel = getThinkingLevelForModel(modelName);
-            let result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel);
+            let appliedSchema = GRAMMAR_LIST_SCHEMA;
+            let result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, appliedSchema);
 
             if (!result.response.ok && result.response.status === 400) {
                 const errMsg = result.payload && result.payload.error && result.payload.error.message
                     ? result.payload.error.message.toLowerCase()
                     : "";
 
-                if (errMsg.includes("thinking")) {
+                if (errMsg.includes("schema") && appliedSchema) {
+                    appliedSchema = null;
+                    result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, null);
+                }
+
+                const errMsgAfterSchema = result.payload && result.payload.error && result.payload.error.message
+                    ? result.payload.error.message.toLowerCase()
+                    : "";
+
+                if (!result.response.ok && result.response.status === 400 && errMsgAfterSchema.includes("thinking")) {
                     if (appliedThinkingLevel === "minimal") {
                         appliedThinkingLevel = "low";
-                        result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel);
+                        result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, appliedSchema);
                     }
                     if (!result.response.ok && result.response.status === 400) {
                         appliedThinkingLevel = null;
-                        result = await sendGenerateRequest(endpoint, apiKey, promptText, null);
+                        result = await sendGenerateRequest(endpoint, apiKey, promptText, null, appliedSchema);
                     }
                 }
             }
@@ -765,7 +808,7 @@ $(document).ready(function () {
 
             $("#grammar-correct-count").text(0);
             $("#grammar-wrong-count").text(0);
-            $("#grammar-result-modal").fadeOut(200);
+            $("#grammar-result-modal").fadeOut(180);
             renderCurrentQuestion();
         } catch (error) {
             $("#grammar-sentence").text("Не вдалося завантажити завдання");
@@ -780,6 +823,7 @@ $(document).ready(function () {
     function updateGrammarModeUI() {
         $("#grammar-choice-wrapper").toggleClass("hidden", grammarMode !== "choice");
         $("#grammar-typing-wrapper").toggleClass("hidden", grammarMode !== "typing");
+        $("#grammar-mode-badge").text(grammarMode === "choice" ? "4 CHOICE" : "TYPING");
 
         const placeholder = activeGrammarSection === "articles"
             ? "Впишіть a, an, the або - (без артикля)..."
@@ -796,7 +840,7 @@ $(document).ready(function () {
             $("#grammar-tag").addClass("hidden");
             $("#grammar-sentence").text("Натисніть «Нові речення», щоб почати тренування");
             $("#grammar-hint").text("Завдання генеруються індивідуально без повторів");
-            $("#grammar-step-counter").text("0/0");
+            $("#grammar-step-counter").text("00 / 00");
             $("#grammar-choice-wrapper").empty();
             $("#grammar-feedback").addClass("hidden");
             $("#grammar-input").val("").prop("disabled", true);
@@ -809,7 +853,7 @@ $(document).ready(function () {
         const answered = state !== null;
 
         $("#grammar-sentence").text(item.sentence);
-        $("#grammar-step-counter").text((currentIndex + 1) + "/" + questions.length);
+        $("#grammar-step-counter").text(padTwo(currentIndex + 1) + " / " + padTwo(questions.length));
 
         if (answered && item.tag) {
             $("#grammar-tag").text(item.tag).removeClass("hidden");
@@ -819,8 +863,8 @@ $(document).ready(function () {
 
         if (grammarMode === "choice") {
             $("#grammar-hint").text(activeGrammarSection === "articles"
-                ? "Оберіть артикль (або «-», якщо артикль не потрібен)"
-                : "Оберіть правильний варіант для пропуску");
+                ? "Оберіть артикль або «-» (клавіші 1–4)"
+                : "Оберіть правильний варіант для пропуску (клавіші 1–4)");
             renderGrammarChoices(item, answered);
         } else {
             $("#grammar-hint").text(activeGrammarSection === "articles"
@@ -850,11 +894,13 @@ $(document).ready(function () {
         const selected = userAnswers[currentIndex];
         const normalizedCorrect = normalizeGrammarAnswer(item.answer);
 
-        item.options.forEach(option => {
+        item.options.forEach((option, idx) => {
             const labelText = activeGrammarSection === "articles" && option === "-"
                 ? "- (без артикля)"
                 : option;
-            const $btn = $("<button>").addClass("choice-btn").text(labelText);
+            const $btn = $("<button>").attr("type", "button").addClass("choice-btn");
+            $btn.append($("<span>").addClass("choice-key").text(padTwo(idx + 1)));
+            $btn.append($("<span>").addClass("choice-text").text(labelText));
 
             if (answered) {
                 $btn.prop("disabled", true);
@@ -883,8 +929,8 @@ $(document).ready(function () {
             : item.answer;
 
         const statusText = isCorrect
-            ? "Вірно! (" + displayAnswer + ")"
-            : "Правильна відповідь: " + displayAnswer;
+            ? "ВІРНО · " + displayAnswer
+            : "ПРАВИЛЬНА ВІДПОВІДЬ · " + displayAnswer;
 
         $("#grammar-feedback-status").text(statusText);
         $("#grammar-feedback-translation").text(item.translation ? "Переклад: " + item.translation : "");
@@ -905,9 +951,9 @@ $(document).ready(function () {
 
         userAnswers[currentIndex] = cleanedInput;
         questionStates[currentIndex] = isCorrect;
-if (window.TrainerAnalytics) {
-    window.TrainerAnalytics.recordAnswer({ category: "grammar", isCorrect: isCorrect });
-}
+        if (window.TrainerAnalytics) {
+            window.TrainerAnalytics.recordAnswer({ category: "grammar", isCorrect: isCorrect });
+        }
 
         if (isCorrect) {
             correctCount++;
@@ -930,13 +976,13 @@ if (window.TrainerAnalytics) {
         $("#grammar-modal-score").text("Вірно: " + correctCount + " з " + total + " (" + percentage + "%)");
 
         if (percentage >= 85) {
-            $("#grammar-modal-level").text("Відмінне володіння темою!").css("color", "#10b981");
+            $("#grammar-modal-level").text("Відмінне володіння темою!").css("color", "var(--ok)");
         } else if (percentage >= 65) {
-            $("#grammar-modal-level").text("Добрий результат!").css("color", "#3b82f6");
+            $("#grammar-modal-level").text("Добрий результат!").css("color", "var(--accent)");
         } else if (percentage >= 45) {
-            $("#grammar-modal-level").text("Непогано, але варто переглянути теорію").css("color", "#f59e0b");
+            $("#grammar-modal-level").text("Непогано, але варто переглянути теорію").css("color", "var(--warn)");
         } else {
-            $("#grammar-modal-level").text("Рекомендуємо повторити правила у вкладці «Теорія»").css("color", "#ef4444");
+            $("#grammar-modal-level").text("Рекомендуємо повторити правила у вкладці «Теорія»").css("color", "var(--bad)");
         }
 
         const $list = $("#grammar-mistakes-list");
@@ -952,7 +998,7 @@ if (window.TrainerAnalytics) {
                 const $row = $("<div>").addClass("mistake-item");
                 $row.append($("<span>").addClass("mistake-ua").text(q.sentence));
                 $row.append($("<span>").addClass("mistake-user").text(userAnswers[i]));
-                $row.append($("<span>").addClass("mistake-correct").text("-> " + q.answer));
+                $row.append($("<span>").addClass("mistake-correct").text("→ " + q.answer));
                 if (q.explanation) {
                     $row.append($("<span>").addClass("mistake-note").text(q.explanation));
                 }
@@ -967,7 +1013,7 @@ if (window.TrainerAnalytics) {
             $("<div class='no-mistakes'>Жодної помилки в цьому раунді!</div>").insertBefore("#grammar-restart-btn");
         }
 
-        $("#grammar-result-modal").css("display", "flex").hide().fadeIn(300);
+        $("#grammar-result-modal").css("display", "flex").hide().fadeIn(220);
     }
 
     function openSettingsModal() {
@@ -975,7 +1021,7 @@ if (window.TrainerAnalytics) {
         populateModelSelect(getCachedModels(), getSelectedModel());
         $("#seen-sentences-count").text(getSeenSentences().length);
         $("#settings-status").text("");
-        $("#settings-modal").css("display", "flex").hide().fadeIn(200);
+        $("#settings-modal").css("display", "flex").hide().fadeIn(180);
 
         if (getApiKey()) {
             loadAvailableModels(true);
@@ -1052,12 +1098,34 @@ if (window.TrainerAnalytics) {
         }
     });
 
+    $(document).on("keydown", function (e) {
+        if ($("#section-grammar").hasClass("hidden") || questions.length === 0) return;
+        if ($(".modal-overlay:visible").length > 0) return;
+
+        const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
+        if (tag === "input" || tag === "textarea" || tag === "select") return;
+
+        if (e.key === "ArrowRight" && currentIndex < questions.length - 1) {
+            currentIndex++;
+            renderCurrentQuestion();
+        } else if (e.key === "ArrowLeft" && currentIndex > 0) {
+            currentIndex--;
+            renderCurrentQuestion();
+        } else if (grammarMode === "choice" && ["1", "2", "3", "4"].includes(e.key) && questionStates[currentIndex] === null) {
+            const idx = Number(e.key) - 1;
+            const item = questions[currentIndex];
+            if (item && item.options && item.options[idx] !== undefined) {
+                submitGrammarAnswer(item.options[idx]);
+            }
+        }
+    });
+
     $("#grammar-restart-btn").click(function () {
         fetchGrammarBatch();
     });
 
     $("#grammar-close-result-btn").click(function () {
-        $("#grammar-result-modal").fadeOut(200);
+        $("#grammar-result-modal").fadeOut(180);
     });
 
     $("#open-settings-btn, #open-settings-inline-btn").click(openSettingsModal);
@@ -1067,7 +1135,7 @@ if (window.TrainerAnalytics) {
     });
 
     $("#close-settings-btn").click(function () {
-        $("#settings-modal").fadeOut(200);
+        $("#settings-modal").fadeOut(180);
     });
 
     $("#save-settings-btn").click(function () {
@@ -1085,11 +1153,11 @@ if (window.TrainerAnalytics) {
         updateApiVisibility();
 
         setTimeout(function () {
-            $("#settings-modal").fadeOut(200);
+            $("#settings-modal").fadeOut(180);
             if (enteredKey && !$("#section-grammar").hasClass("hidden") && questions.length === 0) {
                 fetchGrammarBatch();
             }
-        }, 500);
+        }, 420);
     });
 
     $("#clear-history-btn").click(function () {
