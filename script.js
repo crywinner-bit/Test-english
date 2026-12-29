@@ -1,10 +1,33 @@
 const SHEET_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR1sejaorscaaf2PnpWtqyxICuFmvOnxd7Kf1nS2NE5ATPIdKwVXIs4qdw3BOoFwv2_dXzP-06qtUoJ/pub?gid=0&single=true&output=tsv";
 const TEST_SIZE = 15;
+const CLOZE_BATCH_SIZE = 10;
 const CHOICE_COUNT = 4;
 const THEME_STORAGE_KEY = "englishTrainerTheme";
+const SRS_STORAGE_KEY = "englishTrainerSrsV1";
+const DAY_MS = 24 * 60 * 60 * 1000;
+const LEITNER_INTERVAL_DAYS = [0, 1, 3, 7, 14];
 const SPEAKER_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
 const MOON_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
 const SUN_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+
+const CLOZE_SCHEMA = {
+    type: "ARRAY",
+    items: {
+        type: "OBJECT",
+        properties: {
+            targetEn: { type: "STRING" },
+            sentence: { type: "STRING" },
+            answer: { type: "STRING" },
+            options: {
+                type: "ARRAY",
+                items: { type: "STRING" }
+            },
+            translation: { type: "STRING" },
+            collocation: { type: "STRING" }
+        },
+        required: ["targetEn", "sentence", "answer", "options", "translation", "collocation"]
+    }
+};
 
 window.TrainerAnalytics = (function () {
     const STORAGE_KEY = "englishTrainerAnalyticsV1";
@@ -222,13 +245,170 @@ window.TrainerAnalytics = (function () {
     };
 })();
 
+window.TrainerSRS = (function () {
+    function normalizeWordKey(wordEn) {
+        return String(wordEn || "").trim().toLowerCase().replace(/\s+/g, " ");
+    }
+
+    function loadMap() {
+        try {
+            const raw = localStorage.getItem(SRS_STORAGE_KEY);
+            if (!raw) return {};
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === "object" ? parsed : {};
+        } catch (error) {
+            return {};
+        }
+    }
+
+    function saveMap(map) {
+        localStorage.setItem(SRS_STORAGE_KEY, JSON.stringify(map));
+    }
+
+    function recordResult(wordEn, isCorrect) {
+        const key = normalizeWordKey(wordEn);
+        if (!key) return null;
+
+        const map = loadMap();
+        const now = Date.now();
+        const existing = map[key] || {
+            box: 0,
+            nextReview: 0,
+            lapses: 0,
+            inMistakeBank: false,
+            lastSeen: 0
+        };
+
+        if (isCorrect) {
+            const nextBox = Math.min(5, Math.max(1, Number(existing.box || 0) + 1));
+            const intervalDays = LEITNER_INTERVAL_DAYS[nextBox - 1] || 0;
+            existing.box = nextBox;
+            existing.nextReview = now + intervalDays * DAY_MS;
+            existing.inMistakeBank = false;
+        } else {
+            existing.box = 1;
+            existing.nextReview = now;
+            existing.lapses = Number(existing.lapses || 0) + 1;
+            existing.inMistakeBank = true;
+        }
+
+        existing.lastSeen = now;
+        map[key] = existing;
+        saveMap(map);
+        return existing;
+    }
+
+    function getRecord(wordEn) {
+        const key = normalizeWordKey(wordEn);
+        if (!key) return null;
+        const map = loadMap();
+        return map[key] || null;
+    }
+
+    function getBadgeInfo(wordEn) {
+        const rec = getRecord(wordEn);
+        if (!rec) {
+            return { label: "NEW", shortLabel: "NEW", cls: "" };
+        }
+        if (rec.inMistakeBank) {
+            return { label: "БАНК ПОМИЛОК · BOX 1", shortLabel: "ПОМ", cls: "srs-bank" };
+        }
+        if (rec.box >= 4) {
+            return { label: "BOX " + rec.box, shortLabel: "B" + rec.box, cls: "srs-mastered" };
+        }
+        return { label: "BOX " + rec.box, shortLabel: "B" + rec.box, cls: "srs-learning" };
+    }
+
+    function getStats(dictionary) {
+        const map = loadMap();
+        const now = Date.now();
+        let dueCount = 0;
+        let masteredCount = 0;
+        let bankCount = 0;
+
+        dictionary.forEach(item => {
+            const rec = map[normalizeWordKey(item.en)];
+            if (!rec) return;
+            if (rec.inMistakeBank) {
+                bankCount++;
+                dueCount++;
+            } else if (rec.nextReview <= now) {
+                dueCount++;
+            }
+            if (rec.box >= 4 && !rec.inMistakeBank) {
+                masteredCount++;
+            }
+        });
+
+        return { dueCount, masteredCount, bankCount };
+    }
+
+    function shuffleLocal(array) {
+        const arr = [...array];
+        for (let i = arr.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        return arr;
+    }
+
+    function selectRoundWords(dictionary, maxCount, bankOnly) {
+        const map = loadMap();
+        const now = Date.now();
+
+        const bankWords = [];
+        const dueWords = [];
+        const newWords = [];
+        const futureWords = [];
+
+        dictionary.forEach(item => {
+            const rec = map[normalizeWordKey(item.en)];
+            if (!rec) {
+                newWords.push(item);
+            } else if (rec.inMistakeBank) {
+                bankWords.push(item);
+            } else if (rec.nextReview <= now) {
+                dueWords.push(item);
+            } else {
+                futureWords.push({ item: item, nextReview: rec.nextReview });
+            }
+        });
+
+        if (bankOnly) {
+            return shuffleLocal(bankWords).slice(0, maxCount);
+        }
+
+        futureWords.sort((a, b) => a.nextReview - b.nextReview);
+
+        const combined = [
+            ...shuffleLocal(bankWords),
+            ...shuffleLocal(dueWords),
+            ...shuffleLocal(newWords),
+            ...futureWords.map(entry => entry.item)
+        ];
+
+        return shuffleLocal(combined.slice(0, maxCount));
+    }
+
+    return {
+        recordResult: recordResult,
+        getRecord: getRecord,
+        getBadgeInfo: getBadgeInfo,
+        getStats: getStats,
+        selectRoundWords: selectRoundWords
+    };
+})();
+
 $(document).ready(async function () {
     let fullDictionary = [];
     let testWords = [];
     let choiceOptions = [];
     let flashcardQueue = [];
     let flashcardRepeats = new Map();
+    let clozeQuestions = [];
     let currentMode = "typing";
+    let clozeInputMode = "choice";
+    let bankOnlyMode = false;
     let currentTestSize = TEST_SIZE;
     let currentIndex = 0;
     let correctCount = 0;
@@ -237,6 +417,7 @@ $(document).ready(async function () {
     let userAnswers = [];
     let isShowingTranslation = false;
     let hasRevealedCard = false;
+    let isClozeLoading = false;
     let autoNextTimer = null;
     let preferredEnglishVoice = null;
 
@@ -307,13 +488,42 @@ $(document).ready(async function () {
         window.speechSynthesis.speak(utterance);
     }
 
-    function updateCardSpeakButton(englishWord) {
+    window.TrainerSpeech = {
+        speak: speakEnglishWord,
+        isSupported: function () {
+            return "speechSynthesis" in window;
+        }
+    };
+
+    function updateCardSpeakButton(englishText) {
         const $btn = $("#speak-word-btn");
-        if (englishWord && "speechSynthesis" in window) {
-            $btn.data("word", englishWord).removeClass("hidden");
+        if (englishText && "speechSynthesis" in window) {
+            $btn.data("word", englishText).removeClass("hidden");
         } else {
             $btn.removeData("word").addClass("hidden").removeClass("speaking");
         }
+    }
+
+    function updateSrsUI() {
+        const stats = window.TrainerSRS.getStats(fullDictionary);
+        $("#mistake-bank-count").text(stats.bankCount);
+        $("#srs-due-count").text(stats.dueCount);
+        $("#srs-mastered-count").text(stats.masteredCount);
+        $("#vocab-bank-btn").toggleClass("active", bankOnlyMode);
+        $("#srs-bank-indicator").toggleClass("hidden", !bankOnlyMode);
+    }
+
+    function updateCardSrsBadge(wordEn) {
+        const $badge = $("#vocab-srs-tag");
+        if (!wordEn) {
+            $badge.addClass("hidden").removeClass("srs-mastered srs-bank srs-learning").text("");
+            return;
+        }
+        const info = window.TrainerSRS.getBadgeInfo(wordEn);
+        $badge
+            .removeClass("hidden srs-mastered srs-bank srs-learning")
+            .addClass(info.cls)
+            .text(info.label);
     }
 
     function switchMainSection(sectionName) {
@@ -412,25 +622,179 @@ $(document).ready(async function () {
         return shuffleArray([correctWord.en, ...distractors]);
     }
 
-    function updateModeInterface() {
-        $("#typing-wrapper").toggleClass("hidden", currentMode !== "typing");
-        $("#choice-wrapper").toggleClass("hidden", currentMode !== "choice");
-        $("#flashcard-actions").addClass("hidden");
+    function updateVocabApiVisibility() {
+        const isCloze = currentMode === "cloze";
+        const hasKey = Boolean(window.TrainerGemini && window.TrainerGemini.hasApiKey());
+        $("#vocab-api-notice").toggleClass("hidden", !isCloze || hasKey);
+        $("#vocab-workspace").toggleClass("hidden", isCloze && !hasKey);
+    }
 
+    function updateModeInterface() {
+        const isCloze = currentMode === "cloze";
         const isFlashcards = currentMode === "flashcards";
+        const showTyping = currentMode === "typing" || (isCloze && clozeInputMode === "typing");
+        const showChoice = currentMode === "choice" || (isCloze && clozeInputMode === "choice");
+
+        $("#typing-wrapper").toggleClass("hidden", !showTyping);
+        $("#choice-wrapper").toggleClass("hidden", !showChoice);
+        $("#flashcard-actions").addClass("hidden");
+        $("#cloze-submode-bar").toggleClass("hidden", !isCloze);
+        $("#vocab-cloze-feedback").addClass("hidden");
+
+        $("#word-card").toggleClass("vocab-cloze-card", isCloze);
+        $("#vocab-card-body")
+            .toggleClass("card-body-left", isCloze)
+            .toggleClass("card-body-center", !isCloze);
+        $("#current-word").toggleClass("vocab-cloze-text", isCloze);
+
         $("#prev-btn, #next-btn").toggleClass("hidden", isFlashcards);
         $("#correct-label").text(isFlashcards ? "Вивчено" : "Вірно");
         $("#wrong-label").text(isFlashcards ? "Повторень" : "Невірно");
 
+        $("#translation-input").attr(
+            "placeholder",
+            isCloze ? "Впишіть пропущене слово англійською..." : "Введіть переклад англійською..."
+        );
+
         const modeLabels = {
             typing: "VOCAB · TYPING",
             choice: "VOCAB · 4 CHOICE",
-            flashcards: "VOCAB · FLASHCARDS"
+            flashcards: "VOCAB · FLASHCARDS",
+            cloze: clozeInputMode === "choice" ? "VOCAB · CLOZE 4 CHOICE" : "VOCAB · CLOZE TYPING"
         };
         $("#vocab-mode-tag").text(modeLabels[currentMode] || "VOCAB");
+        updateVocabApiVisibility();
     }
 
-    async function startGame(shouldReloadSheet = true) {
+    function buildClozePrompt(words) {
+        const wordLines = words.map(w => `- ${w.en} (${w.ua})`).join("\n");
+        const extraPool = shuffleArray(fullDictionary)
+            .filter(w => !words.some(t => t.en.toLowerCase() === w.en.toLowerCase()))
+            .slice(0, 20)
+            .map(w => w.en)
+            .join(", ");
+
+        return [
+            "You are an expert English vocabulary teacher for Ukrainian-speaking students.",
+            "Create exactly ONE natural, modern English fill-in-the-blank (Cloze) sentence for EACH target word below so the student learns real collocations and context:",
+            wordLines,
+            extraPool ? "Optional distractor pool from the student's dictionary: " + extraPool : "",
+            "Requirements for each item:",
+            "1. 'targetEn': the EXACT base English word from the target list above (unchanged).",
+            "2. 'sentence': a clear, natural English sentence with exactly ONE blank written as ___ where the target word (or its natural inflected form) belongs. Do NOT reveal the English word in the sentence.",
+            "3. 'answer': the exact English word or phrase that fills the blank (inflected naturally for the sentence if needed, e.g. past tense or plural).",
+            "4. 'options': an array of exactly 4 distinct English words/phrases in the same grammatical form/part of speech, including the exact 'answer' and 3 plausible distractors (prefer words from the target list or distractor pool when they fit grammatically).",
+            "5. 'translation': natural Ukrainian translation of the completed sentence.",
+            "6. 'collocation': short useful note in Ukrainian highlighting the key collocation, preposition, or usage nuance (e.g. 'Словосполучення: rely on — покладатися на').",
+            "Return ONLY a valid JSON array of " + words.length + " objects."
+        ].join("\n");
+    }
+
+    async function startClozeSession(customWords) {
+        clearTimeout(autoNextTimer);
+        updateModeInterface();
+        updateSrsUI();
+
+        if (!window.TrainerGemini || !window.TrainerGemini.hasApiKey()) {
+            updateVocabApiVisibility();
+            return;
+        }
+
+        if (isClozeLoading) return;
+
+        let sourceWords = Array.isArray(customWords) && customWords.length > 0
+            ? customWords.slice(0, CLOZE_BATCH_SIZE)
+            : window.TrainerSRS.selectRoundWords(fullDictionary, CLOZE_BATCH_SIZE, bankOnlyMode);
+
+        if (sourceWords.length === 0) {
+            if (bankOnlyMode) {
+                bankOnlyMode = false;
+                updateSrsUI();
+                $("#validation-error").text("Банк помилок порожній — чудовий результат!");
+                sourceWords = window.TrainerSRS.selectRoundWords(fullDictionary, CLOZE_BATCH_SIZE, false);
+            }
+            if (sourceWords.length === 0) {
+                $("#current-word").text("Немає слів для контексту");
+                return;
+            }
+        }
+
+        isClozeLoading = true;
+        $("#vocab-refresh-btn").prop("disabled", true).text("Генерація...");
+        $("#validation-error").text("");
+        $("#vocab-cloze-feedback").addClass("hidden");
+        $("#card-subword").text("").addClass("hidden");
+        $("#current-word").text("Gemini генерує речення з вашими словами...");
+        $("#card-hint").text("Зачекайте кілька секунд");
+        $("#choice-wrapper").empty();
+        $("#translation-input").val("").prop("disabled", true);
+        updateCardSpeakButton("");
+        updateCardSrsBadge("");
+
+        try {
+            const promptText = buildClozePrompt(sourceWords);
+            const rawItems = await window.TrainerGemini.requestJson(promptText, CLOZE_SCHEMA);
+            const wordLookup = new Map(sourceWords.map(w => [w.en.toLowerCase(), w]));
+            const built = [];
+
+            for (const item of rawItems) {
+                if (!item || !item.sentence || !item.answer || !Array.isArray(item.options)) {
+                    continue;
+                }
+
+                const cleanAnswer = String(item.answer).trim();
+                const targetKey = String(item.targetEn || cleanAnswer).trim().toLowerCase();
+                const matchedWord = wordLookup.get(targetKey) ||
+                    sourceWords.find(w => cleanAnswer.toLowerCase().includes(w.en.toLowerCase())) ||
+                    { en: String(item.targetEn || cleanAnswer).trim(), ua: "" };
+
+                const optSet = new Set(item.options.map(o => String(o).trim()).filter(Boolean));
+                optSet.add(cleanAnswer);
+                let finalOptions = shuffleArray(Array.from(optSet)).slice(0, CHOICE_COUNT);
+                if (!finalOptions.includes(cleanAnswer)) {
+                    finalOptions[0] = cleanAnswer;
+                }
+                finalOptions = shuffleArray(finalOptions);
+
+                built.push({
+                    en: matchedWord.en,
+                    ua: matchedWord.ua,
+                    sentence: String(item.sentence).trim(),
+                    answer: cleanAnswer,
+                    options: finalOptions,
+                    translation: String(item.translation || "").trim(),
+                    collocation: String(item.collocation || "").trim()
+                });
+            }
+
+            if (built.length === 0) {
+                throw new Error("Не вдалося згенерувати контекстні речення. Спробуйте ще раз.");
+            }
+
+            clozeQuestions = built;
+            testWords = built.map(b => ({ en: b.en, ua: b.ua }));
+            currentTestSize = built.length;
+            currentIndex = 0;
+            correctCount = 0;
+            wrongCount = 0;
+            cardStates = new Array(currentTestSize).fill(null);
+            userAnswers = new Array(currentTestSize).fill("");
+
+            $("#correct-count").text(0);
+            $("#wrong-count").text(0);
+            $("#result-modal").fadeOut(180);
+            showWord();
+        } catch (error) {
+            $("#current-word").text("Не вдалося створити контекстний тест");
+            $("#card-hint").text("Перевірте API-ключ або спробуйте ще раз");
+            $("#validation-error").text(error.message);
+        } finally {
+            isClozeLoading = false;
+            $("#vocab-refresh-btn").prop("disabled", false).text("Оновити");
+        }
+    }
+
+    async function startGame(shouldReloadSheet = true, customClozeWords = null) {
         clearTimeout(autoNextTimer);
         updateModeInterface();
         updateCardSpeakButton("");
@@ -452,6 +816,7 @@ $(document).ready(async function () {
         }
 
         $("#total-dict-count").text(fullDictionary.length);
+        updateSrsUI();
 
         if (fullDictionary.length === 0) {
             $("#current-word").text("Таблиця порожня");
@@ -459,13 +824,26 @@ $(document).ready(async function () {
             return;
         }
 
-        currentTestSize = Math.min(TEST_SIZE, fullDictionary.length);
+        if (currentMode === "cloze") {
+            await startClozeSession(customClozeWords);
+            return;
+        }
+
+        let selectedWords = window.TrainerSRS.selectRoundWords(fullDictionary, TEST_SIZE, bankOnlyMode);
+        if (bankOnlyMode && selectedWords.length === 0) {
+            bankOnlyMode = false;
+            updateSrsUI();
+            selectedWords = window.TrainerSRS.selectRoundWords(fullDictionary, TEST_SIZE, false);
+            $("#validation-error").text("Банк помилок порожній — повернуто звичайний SRS-режим");
+        }
+
+        currentTestSize = selectedWords.length;
         currentIndex = 0;
         correctCount = 0;
         wrongCount = 0;
         cardStates = new Array(currentTestSize).fill(null);
         userAnswers = new Array(currentTestSize).fill("");
-        testWords = shuffleArray(fullDictionary).slice(0, currentTestSize);
+        testWords = selectedWords;
         choiceOptions = testWords.map(word => buildChoiceOptions(word));
         flashcardQueue = [...testWords];
         flashcardRepeats = new Map();
@@ -476,12 +854,34 @@ $(document).ready(async function () {
         showWord();
     }
 
+    function getCompletedClozeSentence(item) {
+        return item.sentence.replace(/_{2,}/g, item.answer);
+    }
+
+    function renderClozeFeedback(item, isCorrect) {
+        const $box = $("#vocab-cloze-feedback");
+        $box.removeClass("hidden feedback-correct feedback-wrong");
+        $box.addClass(isCorrect ? "feedback-correct" : "feedback-wrong");
+
+        const statusText = isCorrect
+            ? "ВІРНО · " + item.answer
+            : "ПРАВИЛЬНА ВІДПОВІДЬ · " + item.answer;
+
+        $("#vocab-cloze-status").text(statusText);
+        $("#vocab-cloze-translation").text(item.translation ? "Переклад: " + item.translation : "");
+        $("#vocab-cloze-collocation").text(item.collocation || "");
+    }
+
     function renderChoiceButtons() {
         const $choiceWrapper = $("#choice-wrapper");
         $choiceWrapper.empty();
 
-        const currentWord = testWords[currentIndex];
-        const options = choiceOptions[currentIndex];
+        const isCloze = currentMode === "cloze";
+        const currentItem = isCloze ? clozeQuestions[currentIndex] : testWords[currentIndex];
+        if (!currentItem) return;
+
+        const correctText = isCloze ? currentItem.answer : currentItem.en;
+        const options = isCloze ? currentItem.options : choiceOptions[currentIndex];
         const isAnswered = cardStates[currentIndex] !== null;
         const selectedAnswer = userAnswers[currentIndex];
 
@@ -492,7 +892,7 @@ $(document).ready(async function () {
 
             if (isAnswered) {
                 $button.prop("disabled", true);
-                if (option.toLowerCase() === currentWord.en.toLowerCase()) {
+                if (option.toLowerCase() === correctText.toLowerCase()) {
                     $button.addClass("choice-correct");
                 } else if (option === selectedAnswer) {
                     $button.addClass("choice-wrong");
@@ -507,30 +907,53 @@ $(document).ready(async function () {
         });
     }
 
-    function handleChoiceSelection(selectedOption) {
-        if (cardStates[currentIndex] !== null) return;
-
-        clearTimeout(autoNextTimer);
-        userAnswers[currentIndex] = selectedOption;
-
-        const currentWord = testWords[currentIndex];
-        const isCorrect = selectedOption.toLowerCase() === currentWord.en.toLowerCase();
+    function finalizeVocabAnswer(isCorrect, rawAnswer, srsWordEn, speakText) {
+        userAnswers[currentIndex] = rawAnswer;
+        cardStates[currentIndex] = isCorrect;
 
         if (isCorrect) {
             correctCount++;
             $("#correct-count").text(correctCount);
             $("#word-card").addClass("card-correct");
-            cardStates[currentIndex] = true;
         } else {
             wrongCount++;
             $("#wrong-count").text(wrongCount);
             $("#word-card").addClass("card-wrong");
-            $("#validation-error").text("Правильно: " + currentWord.en);
-            cardStates[currentIndex] = false;
         }
-        window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: isCorrect });
 
-        updateCardSpeakButton(currentWord.en);
+        window.TrainerSRS.recordResult(srsWordEn, isCorrect);
+        window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: isCorrect });
+        updateSrsUI();
+        updateCardSrsBadge(srsWordEn);
+        updateCardSpeakButton(speakText);
+    }
+
+    function handleChoiceSelection(selectedOption) {
+        if (cardStates[currentIndex] !== null) return;
+
+        clearTimeout(autoNextTimer);
+        const isCloze = currentMode === "cloze";
+
+        if (isCloze) {
+            const item = clozeQuestions[currentIndex];
+            const isCorrect = selectedOption.toLowerCase() === item.answer.toLowerCase();
+            finalizeVocabAnswer(isCorrect, selectedOption, item.en, getCompletedClozeSentence(item));
+            renderChoiceButtons();
+            renderClozeFeedback(item, isCorrect);
+
+            if (!cardStates.includes(null)) {
+                autoNextTimer = setTimeout(showResults, 1200);
+            }
+            return;
+        }
+
+        const currentWord = testWords[currentIndex];
+        const isCorrect = selectedOption.toLowerCase() === currentWord.en.toLowerCase();
+
+        if (!isCorrect) {
+            $("#validation-error").text("Правильно: " + currentWord.en);
+        }
+        finalizeVocabAnswer(isCorrect, selectedOption, currentWord.en, currentWord.en);
         renderChoiceButtons();
 
         autoNextTimer = setTimeout(function () {
@@ -547,9 +970,53 @@ $(document).ready(async function () {
         $("#validation-error").text("");
         $("#word-card").removeClass("card-correct card-wrong card-flipped");
         $("#card-subword").text("").addClass("hidden");
+        $("#vocab-cloze-feedback").addClass("hidden");
+
+        if (currentMode === "cloze") {
+            if (clozeQuestions.length === 0) {
+                $("#current-word").text("Натисніть «Оновити», щоб згенерувати речення");
+                $("#card-hint").text("Gemini підбере контекст під ваші SRS-слова");
+                $("#step-counter").text("00 / 00");
+                $("#choice-wrapper").empty();
+                $("#translation-input").val("").prop("disabled", true);
+                updateCardSpeakButton("");
+                updateCardSrsBadge("");
+                return;
+            }
+
+            const item = clozeQuestions[currentIndex];
+            const isAnswered = cardStates[currentIndex] !== null;
+
+            if (item.ua) {
+                $("#card-subword").text("Підказка: " + item.ua).removeClass("hidden");
+            }
+            $("#current-word").text(item.sentence);
+            $("#step-counter").text(padTwo(currentIndex + 1) + " / " + padTwo(currentTestSize));
+            updateCardSrsBadge(item.en);
+            updateCardSpeakButton(isAnswered ? getCompletedClozeSentence(item) : "");
+
+            if (clozeInputMode === "choice") {
+                $("#card-hint").text("Оберіть слово для пропуску (клавіші 1–4)");
+                renderChoiceButtons();
+            } else {
+                $("#card-hint").text("Впишіть пропущене слово і натисніть Enter");
+                if (!isAnswered) {
+                    $("#translation-input").val("").prop("disabled", false).focus();
+                } else {
+                    $("#translation-input").val(userAnswers[currentIndex]).prop("disabled", true);
+                }
+            }
+
+            if (isAnswered) {
+                $("#word-card").addClass(cardStates[currentIndex] ? "card-correct" : "card-wrong");
+                renderClozeFeedback(item, cardStates[currentIndex]);
+            }
+            return;
+        }
 
         if (currentMode === "flashcards") {
             const currentWord = flashcardQueue[0];
+            if (!currentWord) return;
             isShowingTranslation = false;
             hasRevealedCard = false;
 
@@ -558,15 +1025,18 @@ $(document).ready(async function () {
             $("#step-counter").text(`${padTwo(correctCount)} / ${padTwo(currentTestSize)} · LEFT ${padTwo(flashcardQueue.length)}`);
             $("#flashcard-actions").addClass("hidden");
             updateCardSpeakButton("");
+            updateCardSrsBadge(currentWord.en);
             return;
         }
 
         const currentWord = testWords[currentIndex];
+        if (!currentWord) return;
         const isAnswered = cardStates[currentIndex] !== null;
 
         $("#current-word").text(currentWord.ua);
         $("#step-counter").text(padTwo(currentIndex + 1) + " / " + padTwo(currentTestSize));
         updateCardSpeakButton(isAnswered ? currentWord.en : "");
+        updateCardSrsBadge(currentWord.en);
 
         if (currentMode === "typing") {
             $("#card-hint").text("Натисніть на картку або Enter для перевірки");
@@ -619,24 +1089,14 @@ $(document).ready(async function () {
         }
     }
 
-    $("#speak-word-btn").click(function (e) {
-        e.stopPropagation();
-        const wordToSpeak = $(this).data("word");
-        speakEnglishWord(wordToSpeak, $(this));
-    });
-
-    $("#word-card").click(function () {
-        if (currentMode === "flashcards") {
-            toggleFlashcard();
-            return;
-        }
-
-        if (currentMode !== "typing") return;
-        if (testWords.length === 0 || cardStates[currentIndex] !== null) return;
+    function submitTypingAnswer() {
+        const isClozeTyping = currentMode === "cloze" && clozeInputMode === "typing";
+        if (currentMode !== "typing" && !isClozeTyping) return;
+        if (cardStates[currentIndex] !== null) return;
 
         const answer = $("#translation-input").val().trim().toLowerCase().replace(/\s+/g, " ");
         if (answer === "") {
-            $("#validation-error").text("Введіть переклад англійською!");
+            $("#validation-error").text("Введіть відповідь англійською!");
             return;
         }
 
@@ -649,25 +1109,27 @@ $(document).ready(async function () {
         clearTimeout(autoNextTimer);
         $("#translation-input").prop("disabled", true);
         $("#validation-error").text("");
-        userAnswers[currentIndex] = answer;
 
-        const correctEn = testWords[currentIndex].en.toLowerCase();
+        if (isClozeTyping) {
+            const item = clozeQuestions[currentIndex];
+            const isCorrect = answer === item.answer.toLowerCase();
+            finalizeVocabAnswer(isCorrect, answer, item.en, getCompletedClozeSentence(item));
+            renderClozeFeedback(item, isCorrect);
 
-        if (answer === correctEn) {
-            correctCount++;
-            $("#correct-count").text(correctCount);
-            $("#word-card").addClass("card-correct");
-            cardStates[currentIndex] = true;
-        } else {
-            wrongCount++;
-            $("#wrong-count").text(wrongCount);
-            $("#word-card").addClass("card-wrong");
-            $("#validation-error").text("Правильно: " + testWords[currentIndex].en);
-            cardStates[currentIndex] = false;
+            if (!cardStates.includes(null)) {
+                autoNextTimer = setTimeout(showResults, 1200);
+            }
+            return;
         }
-        window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: answer === correctEn });
 
-        updateCardSpeakButton(testWords[currentIndex].en);
+        if (testWords.length === 0) return;
+        const currentWord = testWords[currentIndex];
+        const isCorrect = answer === currentWord.en.toLowerCase();
+
+        if (!isCorrect) {
+            $("#validation-error").text("Правильно: " + currentWord.en);
+        }
+        finalizeVocabAnswer(isCorrect, answer, currentWord.en, currentWord.en);
 
         autoNextTimer = setTimeout(function () {
             if (!cardStates.includes(null)) {
@@ -677,15 +1139,33 @@ $(document).ready(async function () {
                 showWord();
             }
         }, 900);
+    }
+
+    $("#speak-word-btn").click(function (e) {
+        e.stopPropagation();
+        const wordToSpeak = $(this).data("word");
+        speakEnglishWord(wordToSpeak, $(this));
+    });
+
+    $("#word-card").click(function () {
+        if (currentMode === "flashcards") {
+            toggleFlashcard();
+            return;
+        }
+        if (currentMode === "typing") {
+            submitTypingAnswer();
+        }
     });
 
     $("#know-card-btn").click(function () {
         if (currentMode !== "flashcards" || !hasRevealedCard || flashcardQueue.length === 0) return;
 
-        flashcardQueue.shift();
+        const learnedWord = flashcardQueue.shift();
         correctCount++;
         $("#correct-count").text(correctCount);
+        window.TrainerSRS.recordResult(learnedWord.en, true);
         window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: true });
+        updateSrsUI();
 
         if (flashcardQueue.length === 0) {
             showResults();
@@ -701,7 +1181,9 @@ $(document).ready(async function () {
         flashcardQueue.push(repeatedWord);
         wrongCount++;
         $("#wrong-count").text(wrongCount);
+        window.TrainerSRS.recordResult(repeatedWord.en, false);
         window.TrainerAnalytics.recordAnswer({ category: "vocab", isCorrect: false });
+        updateSrsUI();
 
         const existingRepeat = flashcardRepeats.get(repeatedWord.en);
         if (existingRepeat) {
@@ -730,13 +1212,46 @@ $(document).ready(async function () {
         startGame(false);
     });
 
+    $(".cloze-submode-btn").click(function () {
+        const nextInput = $(this).data("cloze-input");
+        if (nextInput === clozeInputMode) return;
+
+        clozeInputMode = nextInput;
+        $(".cloze-submode-btn").removeClass("active");
+        $(this).addClass("active");
+        updateModeInterface();
+        showWord();
+    });
+
+    $("#vocab-bank-btn").click(function () {
+        const stats = window.TrainerSRS.getStats(fullDictionary);
+        if (!bankOnlyMode && stats.bankCount === 0) {
+            $("#validation-error").text("Банк помилок порожній — чудовий результат!");
+            return;
+        }
+        bankOnlyMode = !bankOnlyMode;
+        updateSrsUI();
+        startGame(false);
+    });
+
     $("#vocab-refresh-btn").click(function () {
-        startGame(true);
+        startGame(currentMode !== "cloze");
+    });
+
+    $("#vocab-open-settings-btn").click(function () {
+        $("#open-settings-btn").click();
+    });
+
+    $(document).on("geminiSettingsUpdated", function () {
+        updateVocabApiVisibility();
+        if (currentMode === "cloze" && window.TrainerGemini && window.TrainerGemini.hasApiKey() && clozeQuestions.length === 0) {
+            startClozeSession();
+        }
     });
 
     $("#translation-input").on("keydown", function (e) {
-        if (e.key === "Enter" && currentMode === "typing") {
-            $("#word-card").click();
+        if (e.key === "Enter" && (currentMode === "typing" || (currentMode === "cloze" && clozeInputMode === "typing"))) {
+            submitTypingAnswer();
         }
     });
 
@@ -779,20 +1294,40 @@ $(document).ready(async function () {
             clearTimeout(autoNextTimer);
             currentIndex--;
             showWord();
-        } else if (currentMode === "choice" && ["1", "2", "3", "4"].includes(e.key) && cardStates[currentIndex] === null) {
+        } else if (
+            (currentMode === "choice" || (currentMode === "cloze" && clozeInputMode === "choice")) &&
+            ["1", "2", "3", "4"].includes(e.key) &&
+            cardStates[currentIndex] === null
+        ) {
             const idx = Number(e.key) - 1;
-            const opts = choiceOptions[currentIndex];
+            const opts = currentMode === "cloze"
+                ? (clozeQuestions[currentIndex] && clozeQuestions[currentIndex].options)
+                : choiceOptions[currentIndex];
             if (opts && opts[idx] !== undefined) {
                 handleChoiceSelection(opts[idx]);
             }
         }
     });
 
+    function updateResultModalActionButtons() {
+        const stats = window.TrainerSRS.getStats(fullDictionary);
+        const $bankBtn = $("#practice-bank-btn");
+        if (stats.bankCount > 0) {
+            $bankBtn.text(`Добити банк помилок (${stats.bankCount})`).removeClass("hidden");
+        } else {
+            $bankBtn.addClass("hidden");
+        }
+
+        const $clozeBtn = $("#practice-cloze-btn");
+        $clozeBtn.toggleClass("hidden", currentMode === "cloze" || testWords.length === 0);
+    }
+
     function showResults() {
         const $mistakesList = $("#mistakes-list");
         const $mistakesWrapper = $("#mistakes-wrapper");
         $mistakesList.empty();
         $("#result-modal .no-mistakes").remove();
+        updateResultModalActionButtons();
 
         if (currentMode === "flashcards") {
             $("#modal-score").text(`Вивчено всі ${currentTestSize} слів (повторень: ${wrongCount})`);
@@ -843,9 +1378,19 @@ $(document).ready(async function () {
             if (cardStates[i] === false) {
                 hasMistakes = true;
                 const $row = $("<div>").addClass("mistake-item");
-                $row.append($("<span>").addClass("mistake-ua").text(testWords[i].ua));
-                $row.append($("<span>").addClass("mistake-user").text(userAnswers[i]));
-                $row.append($("<span>").addClass("mistake-correct").text("→ " + testWords[i].en));
+                if (currentMode === "cloze" && clozeQuestions[i]) {
+                    const q = clozeQuestions[i];
+                    $row.append($("<span>").addClass("mistake-ua").text(q.sentence));
+                    $row.append($("<span>").addClass("mistake-user").text(userAnswers[i]));
+                    $row.append($("<span>").addClass("mistake-correct").text("→ " + q.answer));
+                    if (q.collocation) {
+                        $row.append($("<span>").addClass("mistake-note").text(q.collocation));
+                    }
+                } else {
+                    $row.append($("<span>").addClass("mistake-ua").text(testWords[i].ua));
+                    $row.append($("<span>").addClass("mistake-user").text(userAnswers[i]));
+                    $row.append($("<span>").addClass("mistake-correct").text("→ " + testWords[i].en));
+                }
                 $mistakesList.append($row);
             }
         }
@@ -887,6 +1432,8 @@ $(document).ready(async function () {
                     $left.append($speakBtn);
                 }
 
+                const badge = window.TrainerSRS.getBadgeInfo(item.en);
+                $left.append($("<span>").addClass("dict-srs-pill " + badge.cls).text(badge.shortLabel));
                 $left.append($("<span>").addClass("dict-en").text(item.en));
                 $row.append($left);
                 $row.append($("<span>").addClass("dict-ua").text(item.ua));
@@ -913,7 +1460,35 @@ $(document).ready(async function () {
     });
 
     $("#restart-btn").click(function () {
-        startGame(true);
+        startGame(currentMode !== "cloze");
+    });
+
+    $("#practice-bank-btn").click(function () {
+        $("#result-modal").fadeOut(180);
+        bankOnlyMode = true;
+        updateSrsUI();
+        startGame(false);
+    });
+
+    $("#practice-cloze-btn").click(function () {
+        const prioritized = [];
+        const rest = [];
+        for (let i = 0; i < testWords.length; i++) {
+            const w = testWords[i];
+            const wasMissed = cardStates[i] === false || flashcardRepeats.has(w.en);
+            if (wasMissed) {
+                prioritized.push(w);
+            } else {
+                rest.push(w);
+            }
+        }
+        const chosenForCloze = [...prioritized, ...rest].slice(0, CLOZE_BATCH_SIZE);
+
+        $("#result-modal").fadeOut(180);
+        currentMode = "cloze";
+        $(".mode-btn").removeClass("active");
+        $('.mode-btn[data-mode="cloze"]').addClass("active");
+        startGame(false, chosenForCloze);
     });
 
     window.TrainerAnalytics.initUI();

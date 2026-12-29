@@ -87,6 +87,42 @@ const THEORY_DATA = {
                 example: "By June, I will have been studying here for two years.",
                 markers: "by ... for (тривалість до точки у майбутньому)"
             }
+        ],
+        extraTables: [
+            {
+                title: "Дієслова стану (Stative Verbs) та подвійні значення",
+                headers: ["Категорія", "Дієслова", "Правило", "Приклад"],
+                rows: [
+                    {
+                        name: "Думки й знання",
+                        formula: "know, believe, understand,\nremember, realize, suppose",
+                        usage: "Описують стан свідомості — не вживаються у Continuous навіть зі словами now або for years.",
+                        example: "I have known him for five years.",
+                        markers: "НЕПРАВИЛЬНО: I have been knowing"
+                    },
+                    {
+                        name: "Володіння й сприйняття",
+                        formula: "own, belong, contain,\nprefer, love, hate, seem",
+                        usage: "Використовуються у Simple або Perfect замість Continuous.",
+                        example: "This server belongs to our department.",
+                        markers: "НЕПРАВИЛЬНО: is belonging / is seeming"
+                    },
+                    {
+                        name: "think (думати)",
+                        formula: "Simple = мати думку\nContinuous = обмірковувати",
+                        usage: "Зміна значення дозволяє вживати Continuous для активного процесу.",
+                        example: "I think it works. / I am thinking about switching to Rust.",
+                        markers: "стан vs процес"
+                    },
+                    {
+                        name: "have / see / taste",
+                        formula: "Simple = володіти / бачити / мати смак\nContinuous = дія / зустріч / куштувати",
+                        usage: "У сталих виразах (have lunch, have a problem) або для активної дії вживається Continuous.",
+                        example: "She has a laptop. / She is having dinner now.",
+                        markers: "I'm seeing the doctor tomorrow (зустріч)"
+                    }
+                ]
+            }
         ]
     },
     passive: {
@@ -148,6 +184,49 @@ const THEORY_DATA = {
                 usage: "Дія над об'єктом завершиться до певного моменту в майбутньому.",
                 example: "The project will have been completed by May.",
                 markers: "by Monday, by next year"
+            }
+        ],
+        extraTables: [
+            {
+                title: "Модальний пасив та важливі нюанси",
+                headers: ["Конструкція", "Формула", "Коли використовується", "Приклад"],
+                rows: [
+                    {
+                        name: "Modal Passive (Зараз/Майбутнє)",
+                        formula: "modal + be + V3\n(must / can / should / might)",
+                        usage: "Обов'язок, можливість або порада в пасивному стані.",
+                        example: "This password must be changed immediately.",
+                        markers: "can be solved, should be checked"
+                    },
+                    {
+                        name: "Modal Perfect Passive",
+                        formula: "modal + have been + V3",
+                        usage: "Припущення або критика щодо дії над об'єктом у минулому.",
+                        example: "The backup should have been tested yesterday.",
+                        markers: "must have been deleted, could have been prevented"
+                    },
+                    {
+                        name: "Фразові дієслова в пасиві",
+                        formula: "be + V3 + прийменник / частка",
+                        usage: "Прийменник або частка фразового дієслова обов'язково зберігаються після V3.",
+                        example: "The issue was dealt with quickly. The meeting was put off.",
+                        markers: "laughed at, looked into, taken care of"
+                    },
+                    {
+                        name: "by vs with",
+                        formula: "by + виконавець\nwith + інструмент / матеріал",
+                        usage: "by вказує, хто виконав дію; with — чим саме її виконали.",
+                        example: "The code was written by Anna. The door was opened with a key.",
+                        markers: "filled with, covered with"
+                    },
+                    {
+                        name: "Get-passive та неперехідні",
+                        formula: "get + V3 (розмовне)\nБез пасиву: happen, occur, appear",
+                        usage: "get + V3 передає несподівану подію; неперехідні дієслова взагалі не утворюють пасив.",
+                        example: "He got hired last week. What happened? (НЕ was happened)",
+                        markers: "get broken, get injured, get promoted"
+                    }
+                ]
             }
         ]
     },
@@ -243,7 +322,7 @@ const THEORY_DATA = {
                         formula: "дія + in case + Present / Past",
                         usage: "Значення «про всяк випадок / на випадок, якщо».",
                         example: "Take an umbrella in case it rains.",
-                        markers: "дія заздалегь для підстраховки"
+                        markers: "дія заздалегідь для підстраховки"
                     },
                     {
                         name: "supposing (that) / what if",

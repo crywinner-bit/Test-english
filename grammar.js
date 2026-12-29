@@ -5,7 +5,8 @@ const STORAGE_MODELS_CACHE_KEY = "englishTrainerGeminiModelsCache";
 const STORAGE_SEEN_KEY = "englishTrainerSeenSentences";
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const GRAMMAR_BATCH_SIZE = 10;
-const MAX_SEEN_HISTORY = 250;
+const TRANSLATION_BATCH_SIZE = 8;
+const MAX_SEEN_PER_BUCKET = 120;
 
 const DEPRECATED_MODELS = new Set([
     "gemini-2.5-flash",
@@ -50,6 +51,32 @@ const GRAMMAR_LIST_SCHEMA = {
     }
 };
 
+const TRANSLATION_LIST_SCHEMA = {
+    type: "ARRAY",
+    items: {
+        type: "OBJECT",
+        properties: {
+            ukSentence: { type: "STRING" },
+            referenceTranslation: { type: "STRING" },
+            hintWords: { type: "STRING" },
+            tag: { type: "STRING" }
+        },
+        required: ["ukSentence", "referenceTranslation", "hintWords", "tag"]
+    }
+};
+
+const TRANSLATION_EVAL_SCHEMA = {
+    type: "OBJECT",
+    properties: {
+        isCorrect: { type: "BOOLEAN" },
+        verdict: { type: "STRING" },
+        corrected: { type: "STRING" },
+        naturalVersion: { type: "STRING" },
+        explanation: { type: "STRING" }
+    },
+    required: ["isCorrect", "verdict", "corrected", "naturalVersion", "explanation"]
+};
+
 const GRAMMAR_SECTIONS = {
     tenses: {
         kicker: "MODULE 02 · TENSES",
@@ -61,7 +88,9 @@ const GRAMMAR_SECTIONS = {
             { value: "futureGroup", label: "Група Future (4 часи)" },
             { value: "Present Simple vs Present Continuous", label: "Present Simple vs Present Continuous" },
             { value: "Past Simple vs Present Perfect", label: "Past Simple vs Present Perfect" },
+            { value: "Present Perfect vs Present Perfect Continuous", label: "Present Perfect vs Present Perfect Continuous" },
             { value: "Past Simple vs Past Continuous vs Past Perfect", label: "Past Simple / Continuous / Perfect" },
+            { value: "Future Simple vs Future Continuous vs Future Perfect", label: "Future Simple / Continuous / Perfect" },
             { value: "Present Simple", label: "Тільки Present Simple" },
             { value: "Present Continuous", label: "Тільки Present Continuous" },
             { value: "Present Perfect", label: "Тільки Present Perfect" },
@@ -81,6 +110,8 @@ const GRAMMAR_SECTIONS = {
         title: "Пасивний стан (Passive Voice)",
         topics: [
             { value: "main8Passive", label: "8 основних часів Passive (Мікс)" },
+            { value: "activeVsPassive", label: "Active vs Passive (вибір стану)" },
+            { value: "modalPassive", label: "Модальний пасив (must be / should have been)" },
             { value: "activeToPassive", label: "Перетворення Active -> Passive" },
             { value: "Present Simple Passive", label: "Present Simple Passive" },
             { value: "Present Continuous Passive", label: "Present Continuous Passive" },
@@ -98,6 +129,7 @@ const GRAMMAR_SECTIONS = {
         title: "Умовні речення (Conditionals)",
         topics: [
             { value: "allConditionals", label: "Усі типи Conditionals (Мікс)" },
+            { value: "inversionAlternatives", label: "Інверсія та альтернативи (unless / in case / Had I...)" },
             { value: "Zero Conditional", label: "Zero Conditional" },
             { value: "First Conditional", label: "First Conditional" },
             { value: "Second Conditional", label: "Second Conditional" },
@@ -146,6 +178,7 @@ const CONTRACTION_REPLACEMENTS = [
     [/\bain't\b/g, "is not"],
     [/\bwon't\b/g, "will not"],
     [/\bcan't\b/g, "cannot"],
+    [/\bcan\s+not\b/g, "cannot"],
     [/\bdon't\b/g, "do not"],
     [/\bdoesn't\b/g, "does not"],
     [/\bdidn't\b/g, "did not"],
@@ -180,7 +213,9 @@ $(document).ready(function () {
     let wrongCount = 0;
     let questionStates = [];
     let userAnswers = [];
+    let evalResults = [];
     let isLoading = false;
+    let isEvaluating = false;
 
     function padTwo(num) {
         return String(num).padStart(2, "0");
@@ -207,13 +242,15 @@ $(document).ready(function () {
         return "minimal";
     }
 
-    function buildGenerationConfig(thinkingLevel, responseSchema) {
+    function buildGenerationConfig(thinkingLevel, responseSchema, isJson, temperature) {
         const config = {
-            temperature: 0.85,
-            responseMimeType: "application/json"
+            temperature: typeof temperature === "number" ? temperature : 0.85
         };
-        if (responseSchema) {
-            config.responseSchema = responseSchema;
+        if (isJson) {
+            config.responseMimeType = "application/json";
+            if (responseSchema) {
+                config.responseSchema = responseSchema;
+            }
         }
         if (thinkingLevel) {
             config.thinkingConfig = {
@@ -377,31 +414,47 @@ $(document).ready(function () {
         }
     }
 
-    function getSeenSentences() {
+    function loadSeenStore() {
         try {
             const raw = localStorage.getItem(STORAGE_SEEN_KEY);
-            const parsed = raw ? JSON.parse(raw) : [];
-            return Array.isArray(parsed) ? parsed : [];
+            if (!raw) return {};
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+                return { legacy: parsed };
+            }
+            return parsed && typeof parsed === "object" ? parsed : {};
         } catch (error) {
-            return [];
+            return {};
         }
     }
 
-    function saveSeenSentences(list) {
-        const trimmed = list.slice(-MAX_SEEN_HISTORY);
-        localStorage.setItem(STORAGE_SEEN_KEY, JSON.stringify(trimmed));
-        $("#seen-sentences-count").text(trimmed.length);
+    function getTotalSeenCount(storeObj) {
+        const store = storeObj || loadSeenStore();
+        return Object.values(store).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0);
+    }
+
+    function getSeenForBucket(bucketKey) {
+        const store = loadSeenStore();
+        const bucket = Array.isArray(store[bucketKey]) ? store[bucketKey] : [];
+        return bucket;
+    }
+
+    function saveSeenForBucket(bucketKey, list) {
+        const store = loadSeenStore();
+        store[bucketKey] = list.slice(-MAX_SEEN_PER_BUCKET);
+        localStorage.setItem(STORAGE_SEEN_KEY, JSON.stringify(store));
+        $("#seen-sentences-count").text(getTotalSeenCount(store));
     }
 
     function normalizeSignature(text) {
         return String(text || "")
             .toLowerCase()
-            .replace(/[^a-z0-9\s]/g, "")
+            .replace(/[^a-zа-яіїєґ0-9\s]/g, "")
             .replace(/\s+/g, " ")
             .trim();
     }
 
-    function normalizeGrammarAnswer(text) {
+    function normalizeBaseAnswer(text) {
         let normalized = String(text || "")
             .replace(/[’`]/g, "'")
             .trim()
@@ -417,6 +470,53 @@ $(document).ready(function () {
         }
 
         return normalized.replace(/\s+/g, " ").trim();
+    }
+
+    function getNormalizedAnswerVariants(text) {
+        const base = normalizeBaseAnswer(text);
+        const variants = new Set([base]);
+
+        const expansions = [
+            { regex: /\b([a-z]+)'s\b/, options: ["$1 is", "$1 has"] },
+            { regex: /\b([a-z]+)'d\b/, options: ["$1 would", "$1 had"] }
+        ];
+
+        let frontier = [base];
+        for (const rule of expansions) {
+            let guard = 0;
+            while (guard < 4) {
+                const nextFrontier = [];
+                let changed = false;
+                for (const candidate of frontier) {
+                    if (rule.regex.test(candidate)) {
+                        changed = true;
+                        for (const rep of rule.options) {
+                            const expanded = candidate.replace(rule.regex, rep).replace(/\s+/g, " ").trim();
+                            if (!variants.has(expanded) && variants.size < 24) {
+                                variants.add(expanded);
+                                nextFrontier.push(expanded);
+                            }
+                        }
+                    }
+                }
+                if (!changed || nextFrontier.length === 0) break;
+                frontier = nextFrontier;
+                guard++;
+            }
+        }
+
+        return variants;
+    }
+
+    function answersMatch(userRaw, correctRaw) {
+        const userVariants = getNormalizedAnswerVariants(userRaw);
+        const correctVariants = getNormalizedAnswerVariants(correctRaw);
+        for (const variant of userVariants) {
+            if (correctVariants.has(variant)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     function shuffleList(items) {
@@ -455,36 +555,45 @@ $(document).ready(function () {
     function buildTopicInstruction(sectionKey, topicValue) {
         if (sectionKey === "tenses") {
             if (topicValue === "all12") {
-                return "Cover a balanced mix across all 12 English Active Voice tenses (Present, Past, Future in Simple, Continuous, Perfect, Perfect Continuous). Include affirmative, negative, and question forms.";
+                return "Cover a balanced mix across all 12 English Active Voice tenses (Present, Past, Future in Simple, Continuous, Perfect, Perfect Continuous), including rare ones like Past Perfect Continuous, Future Continuous, Future Perfect, and Future Perfect Continuous. Mix roughly 50% affirmative, 25% negative, and 25% question forms (including Wh-questions).";
             }
             if (topicValue === "presentGroup") {
-                return "Mix the 4 Present Active tenses: Present Simple, Present Continuous, Present Perfect, Present Perfect Continuous.";
+                return "Mix all 4 Present Active tenses: Present Simple, Present Continuous, Present Perfect, Present Perfect Continuous. Include affirmative (~50%), negative (~25%), and question forms (~25%, including Wh-questions).";
             }
             if (topicValue === "pastGroup") {
-                return "Mix the 4 Past Active tenses: Past Simple, Past Continuous, Past Perfect, Past Perfect Continuous.";
+                return "Mix all 4 Past Active tenses: Past Simple, Past Continuous, Past Perfect, Past Perfect Continuous. Include affirmative (~50%), negative (~25%), and question forms (~25%, including Wh-questions).";
             }
             if (topicValue === "futureGroup") {
-                return "Mix the 4 Future Active tenses: Future Simple, Future Continuous, Future Perfect, Future Perfect Continuous.";
+                return "Mix all 4 Future Active tenses: Future Simple, Future Continuous, Future Perfect, Future Perfect Continuous. Include affirmative (~50%), negative (~25%), and question forms (~25%, including Wh-questions).";
             }
-            return "Focus strictly on " + topicValue + " in Active Voice. Include affirmative, negative, and question sentences.";
+            return "Focus strictly on " + topicValue + " in Active Voice. Include a natural mix of affirmative (~50%), negative (~25%), and question forms (~25%, including Wh-questions).";
         }
 
         if (sectionKey === "passive") {
             if (topicValue === "main8Passive") {
-                return "Cover a balanced mix across the 8 standard English Passive Voice tenses (Present/Past/Future Simple, Present/Past Continuous, Present/Past/Future Perfect).";
+                return "Cover a balanced mix across the 8 standard English Passive Voice tenses (Present/Past/Future Simple, Present/Past Continuous, Present/Past/Future Perfect). Include affirmative, negative, and question forms, plus occasional phrasal verbs in passive (e.g. dealt with, put off, looked into) and two-object passives.";
+            }
+            if (topicValue === "activeVsPassive") {
+                return "Mix Active Voice and Passive Voice sentences (~50% Active, ~50% Passive) across different tenses so the student must determine from meaning whether the subject performs or receives the action. Include at least 2 traps with intransitive verbs that cannot be passive (e.g. happen, occur, appear, arrive).";
+            }
+            if (topicValue === "modalPassive") {
+                return "Focus on Modal Passive structures: present/future modal passive (must be done, can be fixed, should be tested, might be delayed) and past modal passive (should have been checked, must have been stolen, could have been prevented). Include affirmative, negative, and question forms.";
             }
             if (topicValue === "all12Passive") {
-                return "Cover all 12 English Passive Voice forms including rare ones like Future Continuous Passive and Perfect Continuous Passive.";
+                return "Cover all 12 English Passive Voice forms including rare ones like Future Continuous Passive and Perfect Continuous Passive. Include affirmative, negative, and question forms.";
             }
             if (topicValue === "activeToPassive") {
-                return "Create Active-to-Passive transformation tasks. Format each sentence as: 'Active: [active sentence] -> Passive: [passive sentence with ___ where the passive verb phrase belongs]'.";
+                return "Create Active-to-Passive transformation tasks across various tenses, including questions, negatives, and modal passives. Format each sentence as: 'Active: [active sentence] -> Passive: [passive sentence with ___ where the passive verb phrase belongs]'. Do NOT repeat the base verb in parentheses after ___ because it is already visible in the Active sentence.";
             }
-            return "Focus strictly on " + topicValue + ".";
+            return "Focus strictly on " + topicValue + ". Include affirmative, negative, and question forms.";
         }
 
         if (sectionKey === "conditionals") {
             if (topicValue === "allConditionals") {
-                return "Cover a balanced mix of Zero, First, Second, Third, and Mixed Conditionals.";
+                return "Cover a rich mix of Zero, First, Second, Third, Mixed Conditionals (3+2 and 2+3), plus 2-3 items using formal inversion (Should/Were/Had without 'if') or alternative conjunctions (unless, provided that, as long as, in case, when, as soon as).";
+            }
+            if (topicValue === "inversionAlternatives") {
+                return "Focus on Conditional Inversion without 'if' (Should + S + V1, Were + S + to V1/noun, Had + S + V3) and alternative conditional conjunctions (unless, provided that, as long as, in case, supposing, but for).";
             }
             return "Focus strictly on " + topicValue + ".";
         }
@@ -579,21 +688,46 @@ $(document).ready(function () {
                 "5. 'translation': natural Ukrainian translation of the completed sentence.",
                 "6. 'explanation': concise 1-2 sentence explanation in Ukrainian explaining the meaning of this phrasal verb and why the distractors do not fit."
             ];
-        } else {
+        } else if (sectionKey === "conditionals") {
             itemRules = [
-                "1. 'sentence': an English sentence with exactly ONE blank written as ___ and the base verb (plus 'not' or adverb if needed) in parentheses right after the blank, e.g. 'By tomorrow, they ___ (finish) the audit.' For questions, include the subject inside parentheses if needed, e.g. '___ (you / ever / visit) Lisbon?'.",
+                "1. Structural variety is MANDATORY: at least 40-50% of sentences MUST start with the main clause first (no comma before if/unless/when/in case), e.g. 'We will cancel the launch unless the tests pass.' Alternate the blank ___ roughly 50/50 between the conditional clause and the main clause.",
+                "2. Conjunction & modal variety: do NOT use only 'if'. Naturally include 'unless' (never put a negative verb after unless!), 'when', 'as soon as', 'as long as', 'provided that', 'in case', and questions (e.g. 'What ___ (you / do) if...?') or imperatives where natural. In main clauses vary between will/would and could/might when context makes the single best choice unambiguous.",
+                "3. 'sentence': an English sentence with exactly ONE blank written as ___ and the base verb (plus 'not' or subject/adverb if needed) in parentheses right after ___. For inversion/conjunction items where the blank tests the conjunction or auxiliary, make the prompt unambiguous.",
+                "4. 'answer': the exact single best English phrase that fills the blank.",
+                "5. 'options': an array of exactly 4 distinct plausible grammar options including 'answer'. NEVER include two synonymous modal options (like both 'will go' and 'might go') that could both be valid in the same sentence.",
+                "6. 'tag': short English conditional label (e.g. 'Second Conditional', 'Mixed (3+2)', 'Third Conditional Inversion', 'First Conditional (unless)').",
+                "7. 'translation': natural Ukrainian translation of the completed sentence.",
+                "8. 'explanation': concise 1-2 sentence explanation in Ukrainian of the conditional rule, clause order, or conjunction nuance."
+            ];
+        } else if (sectionKey === "tenses") {
+            itemRules = [
+                "1. Context over obvious markers: at least half of the sentences MUST determine the correct tense from situational logic or a two-clause/two-sentence sequence rather than cliché single-word markers like 'yesterday', 'right now', or 'already'.",
+                "2. Stative verbs: include 2-3 natural items testing stative verbs (e.g. know, believe, own, belong, seem, understand) or state-vs-action contrast (think / have / see) whenever compatible with the selected topic.",
+                "3. 'sentence': an English sentence with exactly ONE blank written as ___ and the base verb (plus 'not' or subject for questions, e.g. '___ (you / ever / deploy) to production?') in parentheses right after ___.",
+                "4. 'answer': the exact single best English verb phrase that fills the blank.",
+                "5. 'options': an array of exactly 4 distinct English verb forms including the exact 'answer' and 3 plausible distractors from neighboring tenses. Ensure only ONE option is grammatically and contextually valid.",
+                "6. 'tag': the exact English tense name (e.g. 'Past Perfect Continuous', 'Present Simple (Stative)').",
+                "7. 'translation': natural Ukrainian translation of the completed sentence.",
+                "8. 'explanation': concise 1-2 sentence explanation in Ukrainian explaining the temporal logic and why this tense is required."
+            ];
+        } else {
+            const passiveSentenceRule = topicValue === "activeToPassive"
+                ? "1. 'sentence': follow 'Active: [active sentence] -> Passive: [passive sentence with ___]' with NO verb hint in parentheses after ___."
+                : "1. 'sentence': an English sentence with exactly ONE blank written as ___ and the base verb (plus 'not', modal cue, or subject for questions if needed) in parentheses right after ___. Include varied sentence types (+ / - / ?), phrasal verbs with preserved prepositions (e.g. dealt with, put off), 'by' vs 'with' contexts, and two-object passives.";
+            itemRules = [
+                passiveSentenceRule,
                 "2. 'answer': the exact single best English verb phrase that fills the blank.",
-                "3. 'options': an array of exactly 4 distinct English verb forms including the exact 'answer' and 3 plausible grammar distractors from other tenses or structures.",
-                "4. 'tag': the short name of the grammar tense or conditional type in English (e.g. 'Past Perfect', 'Present Continuous Passive', 'Second Conditional').",
+                "3. 'options': an array of exactly 4 distinct English verb forms including the exact 'answer' and 3 plausible distractors (mix wrong tense, wrong voice Active vs Passive, or missing 'be'/'been'/'being'). Ensure only ONE option is unambiguously correct.",
+                "4. 'tag': the exact English Passive/Active grammar label (e.g. 'Present Continuous Passive', 'Modal Perfect Passive', 'Active Voice (Intransitive)').",
                 "5. 'translation': natural Ukrainian translation of the completed sentence.",
-                "6. 'explanation': concise 1-2 sentence explanation in Ukrainian of why this exact form is required."
+                "6. 'explanation': concise 1-2 sentence explanation in Ukrainian explaining why this voice and tense/modal form are required."
             ];
         }
 
         return [
             "You are an expert English grammar teacher for Ukrainian-speaking students.",
             "Generate exactly 12 unique fill-in-the-blank grammar exercises. " + topicInstruction,
-            "Use diverse, natural, modern contexts drawn from these domains: " + themes + ".",
+            "Use diverse, natural, modern B1-C1 contexts drawn from these domains: " + themes + ".",
             "Requirements for every item:",
             ...itemRules,
             avoidText,
@@ -601,8 +735,86 @@ $(document).ready(function () {
         ].join("\n");
     }
 
-    function parseGeminiJson(rawText) {
-        const cleaned = rawText
+    function buildTranslationBatchPrompt(sectionKey, topicValue, seenList) {
+        const topicInstruction = buildTopicInstruction(sectionKey, topicValue);
+        const themes = pickRandomThemes(6);
+        const avoidList = seenList.slice(-40);
+        const avoidText = avoidList.length > 0
+            ? "Do NOT repeat or closely paraphrase any of these previously used sentences:\n- " + avoidList.join("\n- ")
+            : "Make every sentence completely original and varied.";
+
+        let extraGuidance = "";
+        if (sectionKey === "conditionals") {
+            extraGuidance = "Ensure 40-50% of Ukrainian sentences put the result clause first (e.g. 'Ми не встигнемо, якщо не вийдемо зараз') and include 'якщо не' (unless), 'про всяк випадок' (in case), 'за умови що' (as long as / provided that), and formal/mixed conditionals where appropriate.";
+        } else if (sectionKey === "tenses") {
+            extraGuidance = "Mix affirmative, negative, and question sentences, and rely on clear situational context rather than only obvious time adverbs.";
+        } else if (sectionKey === "passive") {
+            extraGuidance = "Mix affirmative, negative, and question sentences, including modal passives and natural contexts where Passive Voice is preferred in English.";
+        }
+
+        return [
+            "You are an expert English grammar teacher for Ukrainian-speaking students.",
+            "Generate exactly " + (TRANSLATION_BATCH_SIZE + 2) + " natural Ukrainian sentences for the student to translate completely into English to practice this grammar topic: " + topicInstruction,
+            extraGuidance,
+            "Use modern, realistic contexts from these domains: " + themes + ".",
+            "Requirements for every item:",
+            "1. 'ukSentence': a clear, natural Ukrainian sentence (B1-B2+ level) whose natural English translation directly uses the target grammar structure.",
+            "2. 'referenceTranslation': one accurate, natural English translation of the sentence.",
+            "3. 'hintWords': 1-3 helpful English vocabulary words (base forms, e.g. 'deploy, deadline') ONLY if the sentence has a less common word; otherwise empty string ''. Do NOT give away the grammatical form.",
+            "4. 'tag': short English label of the target grammar structure (e.g. 'Third Conditional', 'Present Perfect Passive', 'Past Deduction').",
+            avoidText,
+            "Return ONLY a valid JSON array of objects with keys: ukSentence, referenceTranslation, hintWords, tag."
+        ].join("\n");
+    }
+
+    function buildTranslationEvalPrompt(item, userTranslation) {
+        return [
+            "You are an encouraging, precise English teacher evaluating a Ukrainian student's full-sentence English translation.",
+            "Target grammar section: " + activeGrammarSection + " (" + item.tag + ").",
+            "Original Ukrainian sentence: " + item.ukSentence,
+            "Reference translation: " + item.referenceTranslation,
+            "Student's English translation: " + userTranslation,
+            "Evaluation rules:",
+            "1. Accept alternative valid English translations if they accurately convey the Ukrainian meaning and are grammatically natural (do NOT mark wrong just for differing from the reference).",
+            "2. Set 'isCorrect' to true if the translation is grammatically sound and natural (minor punctuation/capitalization differences are fine); false if there is a grammar mistake, wrong tense/voice/conditional/article/modal, or broken meaning.",
+            "3. 'verdict': short Ukrainian label — strictly one of: 'Відмінно', 'Вірно (з нюансом)', 'Майже вірно', or 'Є помилки'.",
+            "4. 'corrected': minimally corrected version of the student's sentence (or the student's clean sentence if already accurate).",
+            "5. 'naturalVersion': how an educated native speaker would phrase this idea most naturally.",
+            "6. 'explanation': concise 2-3 sentence feedback in Ukrainian pointing out exact grammar/wording issues (or explaining why the natural phrasing sounds more idiomatic).",
+            "Return ONLY a valid JSON object with keys: isCorrect, verdict, corrected, naturalVersion, explanation."
+        ].join("\n");
+    }
+
+    function buildWhyPrompt(item, userAnswer) {
+        if (grammarMode === "translation") {
+            return [
+                "Ти викладач англійської мови для україномовного студента.",
+                "Коротко й зрозуміло (3–4 речення українською, без зайвої води) поясни:",
+                "1) Чому переклад студента містить помилку або звучить неприродно.",
+                "2) Яке саме граматичне правило або маркер часу/конструкції тут працює.",
+                "3) Коротка порада, як не помилятися в подібних реченнях.",
+                "Українське речення: " + item.ukSentence,
+                "Переклад студента: " + userAnswer,
+                "Еталон / виправлений варіант: " + (item.referenceTranslation || ""),
+                "Тема: " + (item.tag || activeGrammarSection)
+            ].join("\n");
+        }
+
+        return [
+            "Ти викладач англійської мови для україномовного студента.",
+            "Коротко й по суті (3–4 речення українською, без води та без Markdown-заголовків) розбери конкретну помилку студента:",
+            "1) Чому обраний варіант «" + userAnswer + "» не підходить саме в цьому реченні (що саме він ламає граматично чи за змістом).",
+            "2) На який маркер, сполучник або контекстний сигнал треба було звернути увагу, щоб обрати «" + item.answer + "».",
+            "3) Коротка практична підказка для запам'ятовування.",
+            "Речення: " + item.sentence,
+            "Правильна відповідь: " + item.answer,
+            "Відповідь студента: " + userAnswer,
+            "Тема: " + (item.tag || activeGrammarSection)
+        ].join("\n");
+    }
+
+    function parseGeminiJson(rawText, expectArray) {
+        const cleaned = String(rawText || "")
             .replace(/^```json\s*/i, "")
             .replace(/^```\s*/i, "")
             .replace(/\s*```$/i, "")
@@ -612,8 +824,10 @@ $(document).ready(function () {
         try {
             parsed = JSON.parse(cleaned);
         } catch (error) {
-            const startIndex = cleaned.indexOf("[");
-            const endIndex = cleaned.lastIndexOf("]");
+            const openChar = expectArray ? "[" : "{";
+            const closeChar = expectArray ? "]" : "}";
+            const startIndex = cleaned.indexOf(openChar);
+            const endIndex = cleaned.lastIndexOf(closeChar);
             if (startIndex !== -1 && endIndex > startIndex) {
                 parsed = JSON.parse(cleaned.slice(startIndex, endIndex + 1));
             } else {
@@ -621,13 +835,13 @@ $(document).ready(function () {
             }
         }
 
-        if (!Array.isArray(parsed)) {
+        if (expectArray && !Array.isArray(parsed)) {
             throw new Error("Некоректний формат відповіді від Gemini");
         }
         return parsed;
     }
 
-    async function sendGenerateRequest(endpoint, apiKey, promptText, thinkingLevel, responseSchema) {
+    async function sendGenerateRequest(endpoint, apiKey, promptText, thinkingLevel, responseSchema, isJson, temperature) {
         const response = await fetch(endpoint, {
             method: "POST",
             headers: {
@@ -639,7 +853,7 @@ $(document).ready(function () {
                     role: "user",
                     parts: [{ text: promptText }]
                 }],
-                generationConfig: buildGenerationConfig(thinkingLevel, responseSchema)
+                generationConfig: buildGenerationConfig(thinkingLevel, responseSchema, isJson, temperature)
             })
         });
 
@@ -662,6 +876,128 @@ $(document).ready(function () {
         return { response: response, payload: payload };
     }
 
+    async function executeGeminiCall(promptText, options) {
+        const opts = options || {};
+        const apiKey = getApiKey();
+        if (!apiKey) {
+            throw new Error("Не вказано Gemini API Key");
+        }
+
+        const modelName = getSelectedModel();
+        const isJson = opts.isJson !== false;
+        const temperature = typeof opts.temperature === "number" ? opts.temperature : 0.85;
+        const endpoint = ["https:", "", API_HOST, "v1beta", "models", encodeURIComponent(modelName) + ":generateContent"].join("/");
+
+        let appliedThinkingLevel = getThinkingLevelForModel(modelName);
+        let appliedSchema = isJson ? (opts.schema || null) : null;
+        let result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, appliedSchema, isJson, temperature);
+
+        if (!result.response.ok && result.response.status === 400) {
+            const errMsg = result.payload && result.payload.error && result.payload.error.message
+                ? result.payload.error.message.toLowerCase()
+                : "";
+
+            if (errMsg.includes("schema") && appliedSchema) {
+                appliedSchema = null;
+                result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, null, isJson, temperature);
+            }
+
+            const errMsgAfterSchema = result.payload && result.payload.error && result.payload.error.message
+                ? result.payload.error.message.toLowerCase()
+                : "";
+
+            if (!result.response.ok && result.response.status === 400 && errMsgAfterSchema.includes("thinking")) {
+                if (appliedThinkingLevel === "minimal") {
+                    appliedThinkingLevel = "low";
+                    result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, appliedSchema, isJson, temperature);
+                }
+                if (!result.response.ok && result.response.status === 400) {
+                    appliedThinkingLevel = null;
+                    result = await sendGenerateRequest(endpoint, apiKey, promptText, null, appliedSchema, isJson, temperature);
+                }
+            }
+        }
+
+        const response = result.response;
+        const payload = result.payload;
+
+        if (!response.ok) {
+            const apiMessage = payload && payload.error && payload.error.message
+                ? payload.error.message
+                : "Помилка запиту до Gemini API (" + response.status + ")";
+            throw new Error(apiMessage);
+        }
+
+        renderUsageStats(payload.usageMetadata, modelName, appliedThinkingLevel);
+
+        const textPart = payload &&
+            payload.candidates &&
+            payload.candidates[0] &&
+            payload.candidates[0].content &&
+            payload.candidates[0].content.parts &&
+            payload.candidates[0].content.parts[0] &&
+            payload.candidates[0].content.parts[0].text;
+
+        if (!textPart) {
+            throw new Error("Порожня відповідь від Gemini API");
+        }
+
+        return textPart;
+    }
+
+    window.TrainerGemini = {
+        hasApiKey: function () {
+            return Boolean(getApiKey());
+        },
+        getApiKey: getApiKey,
+        getSelectedModel: getSelectedModel,
+        requestJson: async function (promptText, schema, options) {
+            const opts = options || {};
+            const expectArray = opts.expectArray !== undefined
+                ? opts.expectArray
+                : Boolean(schema && schema.type === "ARRAY");
+            const rawText = await executeGeminiCall(promptText, {
+                isJson: true,
+                schema: schema,
+                temperature: opts.temperature
+            });
+            return parseGeminiJson(rawText, expectArray);
+        },
+        requestText: async function (promptText, options) {
+            const opts = options || {};
+            const rawText = await executeGeminiCall(promptText, {
+                isJson: false,
+                temperature: typeof opts.temperature === "number" ? opts.temperature : 0.4
+            });
+            return String(rawText).trim();
+        }
+    };
+
+    function getCompletedGrammarSentence(item) {
+        if (!item) return "";
+        if (grammarMode === "translation") {
+            const ev = evalResults[currentIndex];
+            if (ev && ev.naturalVersion) return ev.naturalVersion;
+            if (ev && ev.corrected) return ev.corrected;
+            return item.referenceTranslation || "";
+        }
+        const rawFilled = item.sentence
+            .replace(/___\s*\([^)]*\)/g, item.answer === "-" ? "" : item.answer)
+            .replace(/___/g, item.answer === "-" ? "" : item.answer)
+            .replace(/\s+/g, " ")
+            .trim();
+        return rawFilled;
+    }
+
+    function updateGrammarSpeakButton(textToSpeak) {
+        const $btn = $("#grammar-speak-btn");
+        if (textToSpeak && window.TrainerSpeech && window.TrainerSpeech.isSupported()) {
+            $btn.data("text", textToSpeak).removeClass("hidden");
+        } else {
+            $btn.removeData("text").addClass("hidden").removeClass("speaking");
+        }
+    }
+
     async function fetchGrammarBatch() {
         const apiKey = getApiKey();
         if (!apiKey) {
@@ -672,139 +1008,132 @@ $(document).ready(function () {
         if (isLoading) return;
         isLoading = true;
 
-        const modelName = getSelectedModel();
         const topicValue = $("#grammar-topic-select").val();
-        const seenList = getSeenSentences();
+        const isTranslation = grammarMode === "translation";
+        const bucketKey = activeGrammarSection + ":" + (isTranslation ? "translation" : "blank");
+        const seenList = getSeenForBucket(bucketKey);
         const seenSet = new Set(seenList.map(normalizeSignature));
 
         $("#generate-grammar-btn").prop("disabled", true).text("Генерація...");
         $("#grammar-error").text("");
         $("#grammar-feedback").addClass("hidden");
         $("#grammar-tag").addClass("hidden");
-        $("#grammar-sentence").text("Gemini генерує нові унікальні речення...");
+        $("#grammar-vocab-hint").addClass("hidden").text("");
+        $("#grammar-sentence").text(isTranslation
+            ? "Gemini створює українські речення для перекладу..."
+            : "Gemini генерує нові унікальні речення...");
         $("#grammar-hint").text("Зачекайте кілька секунд");
         $("#grammar-choice-wrapper").empty();
         $("#grammar-input").val("").prop("disabled", true);
         $("#grammar-check-btn").prop("disabled", true);
+        $("#grammar-translation-input").val("").prop("disabled", true);
+        $("#grammar-translation-check-btn").prop("disabled", true);
+        updateGrammarSpeakButton("");
 
         try {
-            const endpoint = ["https:", "", API_HOST, "v1beta", "models", encodeURIComponent(modelName) + ":generateContent"].join("/");
-            const promptText = buildPrompt(activeGrammarSection, topicValue, seenList);
-            let appliedThinkingLevel = getThinkingLevelForModel(modelName);
-            let appliedSchema = GRAMMAR_LIST_SCHEMA;
-            let result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, appliedSchema);
+            if (isTranslation) {
+                const promptText = buildTranslationBatchPrompt(activeGrammarSection, topicValue, seenList);
+                const rawItems = shuffleList(await window.TrainerGemini.requestJson(promptText, TRANSLATION_LIST_SCHEMA, { expectArray: true }));
+                const freshQuestions = [];
+                const newSeenEntries = [...seenList];
 
-            if (!result.response.ok && result.response.status === 400) {
-                const errMsg = result.payload && result.payload.error && result.payload.error.message
-                    ? result.payload.error.message.toLowerCase()
-                    : "";
-
-                if (errMsg.includes("schema") && appliedSchema) {
-                    appliedSchema = null;
-                    result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, null);
-                }
-
-                const errMsgAfterSchema = result.payload && result.payload.error && result.payload.error.message
-                    ? result.payload.error.message.toLowerCase()
-                    : "";
-
-                if (!result.response.ok && result.response.status === 400 && errMsgAfterSchema.includes("thinking")) {
-                    if (appliedThinkingLevel === "minimal") {
-                        appliedThinkingLevel = "low";
-                        result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, appliedSchema);
+                for (const item of rawItems) {
+                    if (!item || !item.ukSentence || !item.referenceTranslation) {
+                        continue;
                     }
-                    if (!result.response.ok && result.response.status === 400) {
-                        appliedThinkingLevel = null;
-                        result = await sendGenerateRequest(endpoint, apiKey, promptText, null, appliedSchema);
+                    const signature = normalizeSignature(item.ukSentence);
+                    if (!signature || seenSet.has(signature)) {
+                        continue;
+                    }
+
+                    seenSet.add(signature);
+                    newSeenEntries.push(String(item.ukSentence).trim());
+
+                    freshQuestions.push({
+                        ukSentence: String(item.ukSentence).trim(),
+                        referenceTranslation: String(item.referenceTranslation).trim(),
+                        hintWords: String(item.hintWords || "").trim(),
+                        tag: String(item.tag || "").trim(),
+                        deepExplanation: ""
+                    });
+
+                    if (freshQuestions.length === TRANSLATION_BATCH_SIZE) {
+                        break;
                     }
                 }
-            }
 
-            const response = result.response;
-            const payload = result.payload;
-
-            if (!response.ok) {
-                const apiMessage = payload && payload.error && payload.error.message
-                    ? payload.error.message
-                    : "Помилка запиту до Gemini API (" + response.status + ")";
-                throw new Error(apiMessage);
-            }
-
-            renderUsageStats(payload.usageMetadata, modelName, appliedThinkingLevel);
-
-            const textPart = payload &&
-                payload.candidates &&
-                payload.candidates[0] &&
-                payload.candidates[0].content &&
-                payload.candidates[0].content.parts &&
-                payload.candidates[0].content.parts[0] &&
-                payload.candidates[0].content.parts[0].text;
-
-            if (!textPart) {
-                throw new Error("Порожня відповідь від Gemini API");
-            }
-
-            const rawItems = parseGeminiJson(textPart);
-            const freshQuestions = [];
-            const newSeenEntries = [...seenList];
-
-            for (const item of rawItems) {
-                if (!item || !item.sentence || !item.answer || !Array.isArray(item.options)) {
-                    continue;
+                if (freshQuestions.length === 0) {
+                    throw new Error("Не вдалося отримати нові унікальні речення для перекладу. Спробуйте ще раз.");
                 }
 
-                const signature = normalizeSignature(item.sentence);
-                if (!signature || seenSet.has(signature)) {
-                    continue;
-                }
+                saveSeenForBucket(bucketKey, newSeenEntries);
+                questions = freshQuestions;
+            } else {
+                const promptText = buildPrompt(activeGrammarSection, topicValue, seenList);
+                const rawItems = shuffleList(await window.TrainerGemini.requestJson(promptText, GRAMMAR_LIST_SCHEMA, { expectArray: true }));
+                const freshQuestions = [];
+                const newSeenEntries = [...seenList];
 
-                const rawAnswer = String(item.answer).trim();
-                const cleanAnswer = activeGrammarSection === "articles" && ZERO_ARTICLE_ALIASES.has(rawAnswer.toLowerCase())
-                    ? "-"
-                    : rawAnswer;
-
-                let finalOptions;
-                if (activeGrammarSection === "articles") {
-                    finalOptions = ["a", "an", "the", "-"];
-                } else {
-                    const optionSet = new Set(item.options.map(opt => String(opt).trim()).filter(Boolean));
-                    optionSet.add(cleanAnswer);
-                    finalOptions = shuffleList(Array.from(optionSet)).slice(0, 4);
-                    if (!finalOptions.includes(cleanAnswer)) {
-                        finalOptions[0] = cleanAnswer;
+                for (const item of rawItems) {
+                    if (!item || !item.sentence || !item.answer || !Array.isArray(item.options)) {
+                        continue;
                     }
-                    finalOptions = shuffleList(finalOptions);
+
+                    const signature = normalizeSignature(item.sentence);
+                    if (!signature || seenSet.has(signature)) {
+                        continue;
+                    }
+
+                    const rawAnswer = String(item.answer).trim();
+                    const cleanAnswer = activeGrammarSection === "articles" && ZERO_ARTICLE_ALIASES.has(rawAnswer.toLowerCase())
+                        ? "-"
+                        : rawAnswer;
+
+                    let finalOptions;
+                    if (activeGrammarSection === "articles") {
+                        finalOptions = ["a", "an", "the", "-"];
+                    } else {
+                        const optionSet = new Set(item.options.map(opt => String(opt).trim()).filter(Boolean));
+                        optionSet.add(cleanAnswer);
+                        finalOptions = shuffleList(Array.from(optionSet)).slice(0, 4);
+                        if (!finalOptions.includes(cleanAnswer)) {
+                            finalOptions[0] = cleanAnswer;
+                        }
+                        finalOptions = shuffleList(finalOptions);
+                    }
+
+                    seenSet.add(signature);
+                    newSeenEntries.push(String(item.sentence).trim());
+
+                    freshQuestions.push({
+                        sentence: String(item.sentence).trim(),
+                        answer: cleanAnswer,
+                        options: finalOptions,
+                        tag: String(item.tag || "").trim(),
+                        translation: String(item.translation || "").trim(),
+                        explanation: String(item.explanation || "").trim(),
+                        deepExplanation: ""
+                    });
+
+                    if (freshQuestions.length === GRAMMAR_BATCH_SIZE) {
+                        break;
+                    }
                 }
 
-                seenSet.add(signature);
-                newSeenEntries.push(String(item.sentence).trim());
-
-                freshQuestions.push({
-                    sentence: String(item.sentence).trim(),
-                    answer: cleanAnswer,
-                    options: finalOptions,
-                    tag: String(item.tag || "").trim(),
-                    translation: String(item.translation || "").trim(),
-                    explanation: String(item.explanation || "").trim()
-                });
-
-                if (freshQuestions.length === GRAMMAR_BATCH_SIZE) {
-                    break;
+                if (freshQuestions.length === 0) {
+                    throw new Error("Не вдалося отримати нові унікальні речення. Спробуйте ще раз.");
                 }
+
+                saveSeenForBucket(bucketKey, newSeenEntries);
+                questions = freshQuestions;
             }
 
-            if (freshQuestions.length === 0) {
-                throw new Error("Не вдалося отримати нові унікальні речення. Спробуйте ще раз.");
-            }
-
-            saveSeenSentences(newSeenEntries);
-
-            questions = freshQuestions;
             currentIndex = 0;
             correctCount = 0;
             wrongCount = 0;
             questionStates = new Array(questions.length).fill(null);
             userAnswers = new Array(questions.length).fill("");
+            evalResults = new Array(questions.length).fill(null);
 
             $("#grammar-correct-count").text(0);
             $("#grammar-wrong-count").text(0);
@@ -823,7 +1152,14 @@ $(document).ready(function () {
     function updateGrammarModeUI() {
         $("#grammar-choice-wrapper").toggleClass("hidden", grammarMode !== "choice");
         $("#grammar-typing-wrapper").toggleClass("hidden", grammarMode !== "typing");
-        $("#grammar-mode-badge").text(grammarMode === "choice" ? "4 CHOICE" : "TYPING");
+        $("#grammar-translation-wrapper").toggleClass("hidden", grammarMode !== "translation");
+
+        const badges = {
+            choice: "4 CHOICE",
+            typing: "TYPING",
+            translation: "AI TRANSLATION"
+        };
+        $("#grammar-mode-badge").text(badges[grammarMode] || "GRAMMAR");
 
         const placeholder = activeGrammarSection === "articles"
             ? "Впишіть a, an, the або - (без артикля)..."
@@ -835,6 +1171,7 @@ $(document).ready(function () {
         updateGrammarModeUI();
         $("#grammar-error").text("");
         $("#grammar-card").removeClass("card-correct card-wrong");
+        $("#grammar-vocab-hint").addClass("hidden").text("");
 
         if (questions.length === 0) {
             $("#grammar-tag").addClass("hidden");
@@ -845,6 +1182,9 @@ $(document).ready(function () {
             $("#grammar-feedback").addClass("hidden");
             $("#grammar-input").val("").prop("disabled", true);
             $("#grammar-check-btn").prop("disabled", true);
+            $("#grammar-translation-input").val("").prop("disabled", true);
+            $("#grammar-translation-check-btn").prop("disabled", true);
+            updateGrammarSpeakButton("");
             return;
         }
 
@@ -852,7 +1192,6 @@ $(document).ready(function () {
         const state = questionStates[currentIndex];
         const answered = state !== null;
 
-        $("#grammar-sentence").text(item.sentence);
         $("#grammar-step-counter").text(padTwo(currentIndex + 1) + " / " + padTwo(questions.length));
 
         if (answered && item.tag) {
@@ -861,12 +1200,28 @@ $(document).ready(function () {
             $("#grammar-tag").addClass("hidden");
         }
 
-        if (grammarMode === "choice") {
+        if (grammarMode === "translation") {
+            $("#grammar-sentence").text(item.ukSentence);
+            if (item.hintWords) {
+                $("#grammar-vocab-hint").text("Ключові слова: " + item.hintWords).removeClass("hidden");
+            }
+            $("#grammar-hint").text("Перекладіть речення повністю англійською — Gemini перевірить граматику й природність");
+
+            if (answered) {
+                $("#grammar-translation-input").val(userAnswers[currentIndex]).prop("disabled", true);
+                $("#grammar-translation-check-btn").prop("disabled", true).text("Перевірити з AI");
+            } else {
+                $("#grammar-translation-input").val("").prop("disabled", false).focus();
+                $("#grammar-translation-check-btn").prop("disabled", false).text("Перевірити з AI");
+            }
+        } else if (grammarMode === "choice") {
+            $("#grammar-sentence").text(item.sentence);
             $("#grammar-hint").text(activeGrammarSection === "articles"
                 ? "Оберіть артикль або «-» (клавіші 1–4)"
                 : "Оберіть правильний варіант для пропуску (клавіші 1–4)");
             renderGrammarChoices(item, answered);
         } else {
+            $("#grammar-sentence").text(item.sentence);
             $("#grammar-hint").text(activeGrammarSection === "articles"
                 ? "Впишіть a, an, the або - і натисніть Enter"
                 : "Впишіть пропущену форму і натисніть Enter");
@@ -881,9 +1236,11 @@ $(document).ready(function () {
 
         if (answered) {
             $("#grammar-card").addClass(state ? "card-correct" : "card-wrong");
-            showFeedback(item, state);
+            showFeedback(item, state, currentIndex);
+            updateGrammarSpeakButton(getCompletedGrammarSentence(item));
         } else {
             $("#grammar-feedback").addClass("hidden");
+            updateGrammarSpeakButton("");
         }
     }
 
@@ -892,7 +1249,6 @@ $(document).ready(function () {
         $wrapper.empty();
 
         const selected = userAnswers[currentIndex];
-        const normalizedCorrect = normalizeGrammarAnswer(item.answer);
 
         item.options.forEach((option, idx) => {
             const labelText = activeGrammarSection === "articles" && option === "-"
@@ -904,7 +1260,7 @@ $(document).ready(function () {
 
             if (answered) {
                 $btn.prop("disabled", true);
-                if (normalizeGrammarAnswer(option) === normalizedCorrect) {
+                if (answersMatch(option, item.answer)) {
                     $btn.addClass("choice-correct");
                 } else if (option === selected) {
                     $btn.addClass("choice-wrong");
@@ -919,22 +1275,79 @@ $(document).ready(function () {
         });
     }
 
-    function showFeedback(item, isCorrect) {
+    async function fetchDeepExplanation(questionIdx, $button, $box) {
+        const item = questions[questionIdx];
+        if (!item) return;
+
+        if (item.deepExplanation) {
+            $box.text(item.deepExplanation).removeClass("hidden");
+            $button.text("Сховати розбір");
+            return;
+        }
+
+        $button.prop("disabled", true).text("Аналізую...");
+        try {
+            const promptText = buildWhyPrompt(item, userAnswers[questionIdx] || "");
+            const explanation = await window.TrainerGemini.requestText(promptText, { temperature: 0.35 });
+            item.deepExplanation = explanation;
+            $box.text(explanation).removeClass("hidden");
+            $button.text("Сховати розбір");
+        } catch (error) {
+            $box.text("Не вдалося отримати розбір: " + error.message).removeClass("hidden");
+            $button.text("Чому так?");
+        } finally {
+            $button.prop("disabled", false);
+        }
+    }
+
+    function showFeedback(item, isCorrect, qIndex) {
         const $box = $("#grammar-feedback");
         $box.removeClass("hidden feedback-correct feedback-wrong");
         $box.addClass(isCorrect ? "feedback-correct" : "feedback-wrong");
 
-        const displayAnswer = activeGrammarSection === "articles" && item.answer === "-"
-            ? "- (без артикля)"
-            : item.answer;
+        const $corrected = $("#grammar-feedback-corrected").addClass("hidden").empty();
+        const $natural = $("#grammar-feedback-natural").addClass("hidden").empty();
+        const $translation = $("#grammar-feedback-translation").text("");
+        const $explanation = $("#grammar-feedback-explanation").text("");
+        const $whyWrap = $("#grammar-why-wrap").addClass("hidden");
+        const $whyBtn = $("#grammar-why-btn").prop("disabled", false).text("Чому так?");
+        const $whyBox = $("#grammar-why-box").addClass("hidden").text("");
 
-        const statusText = isCorrect
-            ? "ВІРНО · " + displayAnswer
-            : "ПРАВИЛЬНА ВІДПОВІДЬ · " + displayAnswer;
+        if (grammarMode === "translation") {
+            const ev = evalResults[qIndex];
+            const verdict = (ev && ev.verdict) ? ev.verdict : (isCorrect ? "Вірно" : "Є помилки");
+            $("#grammar-feedback-status").text((isCorrect ? "ВІРНО · " : "РОЗБІР · ") + verdict);
 
-        $("#grammar-feedback-status").text(statusText);
-        $("#grammar-feedback-translation").text(item.translation ? "Переклад: " + item.translation : "");
-        $("#grammar-feedback-explanation").text(item.explanation);
+            if (ev && ev.corrected) {
+                $corrected.append($("<strong>").text("Виправлений варіант:")).append(document.createTextNode(ev.corrected)).removeClass("hidden");
+            }
+            if (ev && ev.naturalVersion) {
+                $natural.append($("<strong>").text("Як скаже носій:")).append(document.createTextNode(ev.naturalVersion)).removeClass("hidden");
+            }
+            if (ev && ev.explanation) {
+                $explanation.text(ev.explanation);
+            }
+        } else {
+            const displayAnswer = activeGrammarSection === "articles" && item.answer === "-"
+                ? "- (без артикля)"
+                : item.answer;
+
+            const statusText = isCorrect
+                ? "ВІРНО · " + displayAnswer
+                : "ПРАВИЛЬНА ВІДПОВІДЬ · " + displayAnswer;
+
+            $("#grammar-feedback-status").text(statusText);
+            $translation.text(item.translation ? "Переклад: " + item.translation : "");
+            $explanation.text(item.explanation || "");
+        }
+
+        if (!isCorrect) {
+            $whyWrap.removeClass("hidden");
+            if (item.deepExplanation) {
+                $whyBox.text(item.deepExplanation).removeClass("hidden");
+                $whyBtn.text("Сховати розбір");
+            }
+        }
     }
 
     function submitGrammarAnswer(rawAnswer) {
@@ -947,7 +1360,7 @@ $(document).ready(function () {
         }
 
         const item = questions[currentIndex];
-        const isCorrect = normalizeGrammarAnswer(cleanedInput) === normalizeGrammarAnswer(item.answer);
+        const isCorrect = answersMatch(cleanedInput, item.answer);
 
         userAnswers[currentIndex] = cleanedInput;
         questionStates[currentIndex] = isCorrect;
@@ -967,6 +1380,68 @@ $(document).ready(function () {
 
         if (!questionStates.includes(null)) {
             setTimeout(showGrammarResults, 1200);
+        }
+    }
+
+    async function submitTranslationAnswer() {
+        if (questions.length === 0 || questionStates[currentIndex] !== null || isEvaluating) return;
+
+        const rawInput = $("#grammar-translation-input").val().trim();
+        if (!rawInput) {
+            $("#grammar-error").text("Напишіть ваш переклад англійською!");
+            return;
+        }
+
+        const idx = currentIndex;
+        const item = questions[idx];
+        isEvaluating = true;
+        $("#grammar-error").text("");
+        $("#grammar-translation-input").prop("disabled", true);
+        $("#grammar-translation-check-btn").prop("disabled", true).text("Перевірка...");
+
+        try {
+            const promptText = buildTranslationEvalPrompt(item, rawInput);
+            const ev = await window.TrainerGemini.requestJson(promptText, TRANSLATION_EVAL_SCHEMA, {
+                expectArray: false,
+                temperature: 0.25
+            });
+
+            const isCorrect = Boolean(ev && ev.isCorrect);
+            userAnswers[idx] = rawInput;
+            questionStates[idx] = isCorrect;
+            evalResults[idx] = {
+                isCorrect: isCorrect,
+                verdict: String((ev && ev.verdict) || (isCorrect ? "Вірно" : "Є помилки")).trim(),
+                corrected: String((ev && ev.corrected) || item.referenceTranslation).trim(),
+                naturalVersion: String((ev && ev.naturalVersion) || item.referenceTranslation).trim(),
+                explanation: String((ev && ev.explanation) || "").trim()
+            };
+
+            if (window.TrainerAnalytics) {
+                window.TrainerAnalytics.recordAnswer({ category: "grammar", isCorrect: isCorrect });
+            }
+
+            if (isCorrect) {
+                correctCount++;
+                $("#grammar-correct-count").text(correctCount);
+            } else {
+                wrongCount++;
+                $("#grammar-wrong-count").text(wrongCount);
+            }
+
+            if (currentIndex === idx) {
+                renderCurrentQuestion();
+            }
+
+            if (!questionStates.includes(null)) {
+                setTimeout(showGrammarResults, 1500);
+            }
+        } catch (error) {
+            $("#grammar-error").text("Помилка перевірки: " + error.message);
+            $("#grammar-translation-input").prop("disabled", false);
+            $("#grammar-translation-check-btn").prop("disabled", false).text("Перевірити з AI");
+        } finally {
+            isEvaluating = false;
         }
     }
 
@@ -996,12 +1471,47 @@ $(document).ready(function () {
                 hasMistakes = true;
                 const q = questions[i];
                 const $row = $("<div>").addClass("mistake-item");
-                $row.append($("<span>").addClass("mistake-ua").text(q.sentence));
-                $row.append($("<span>").addClass("mistake-user").text(userAnswers[i]));
-                $row.append($("<span>").addClass("mistake-correct").text("→ " + q.answer));
-                if (q.explanation) {
-                    $row.append($("<span>").addClass("mistake-note").text(q.explanation));
+
+                if (grammarMode === "translation") {
+                    const ev = evalResults[i];
+                    $row.append($("<span>").addClass("mistake-ua").text(q.ukSentence));
+                    $row.append($("<span>").addClass("mistake-user").text(userAnswers[i]));
+                    $row.append($("<span>").addClass("mistake-correct").text("→ " + ((ev && ev.naturalVersion) || q.referenceTranslation)));
+                    if (ev && ev.explanation) {
+                        $row.append($("<span>").addClass("mistake-note").text(ev.explanation));
+                    }
+                } else {
+                    $row.append($("<span>").addClass("mistake-ua").text(q.sentence));
+                    $row.append($("<span>").addClass("mistake-user").text(userAnswers[i]));
+                    $row.append($("<span>").addClass("mistake-correct").text("→ " + q.answer));
+                    if (q.explanation) {
+                        $row.append($("<span>").addClass("mistake-note").text(q.explanation));
+                    }
                 }
+
+                const $whyRow = $("<div>").addClass("mistake-why-row");
+                const $whyBtn = $("<button>")
+                    .attr("type", "button")
+                    .addClass("why-btn")
+                    .text(q.deepExplanation ? "Сховати розбір" : "Чому так?");
+                const $whyBox = $("<div>").addClass("why-box");
+                if (q.deepExplanation) {
+                    $whyBox.text(q.deepExplanation);
+                } else {
+                    $whyBox.addClass("hidden");
+                }
+
+                $whyBtn.on("click", function () {
+                    if (!$whyBox.hasClass("hidden") && q.deepExplanation) {
+                        $whyBox.addClass("hidden");
+                        $whyBtn.text("Чому так?");
+                        return;
+                    }
+                    fetchDeepExplanation(i, $whyBtn, $whyBox);
+                });
+
+                $whyRow.append($whyBtn, $whyBox);
+                $row.append($whyRow);
                 $list.append($row);
             }
         }
@@ -1019,7 +1529,7 @@ $(document).ready(function () {
     function openSettingsModal() {
         $("#api-key-input").val(getApiKey());
         populateModelSelect(getCachedModels(), getSelectedModel());
-        $("#seen-sentences-count").text(getSeenSentences().length);
+        $("#seen-sentences-count").text(getTotalSeenCount());
         $("#settings-status").text("");
         $("#settings-modal").css("display", "flex").hide().fadeIn(180);
 
@@ -1042,6 +1552,7 @@ $(document).ready(function () {
             wrongCount = 0;
             questionStates = [];
             userAnswers = [];
+            evalResults = [];
             $("#grammar-correct-count").text(0);
             $("#grammar-wrong-count").text(0);
         }
@@ -1064,9 +1575,29 @@ $(document).ready(function () {
         const selectedMode = $(this).data("grammar-mode");
         if (selectedMode === grammarMode) return;
 
+        const formatChanged = (grammarMode === "translation") !== (selectedMode === "translation");
         grammarMode = selectedMode;
         $(".grammar-mode-btn").removeClass("active");
         $(this).addClass("active");
+
+        if (formatChanged) {
+            questions = [];
+            currentIndex = 0;
+            correctCount = 0;
+            wrongCount = 0;
+            questionStates = [];
+            userAnswers = [];
+            evalResults = [];
+            $("#grammar-correct-count").text(0);
+            $("#grammar-wrong-count").text(0);
+            if (getApiKey()) {
+                fetchGrammarBatch();
+            } else {
+                renderCurrentQuestion();
+            }
+            return;
+        }
+
         renderCurrentQuestion();
     });
 
@@ -1081,6 +1612,39 @@ $(document).ready(function () {
     $("#grammar-input").on("keydown", function (e) {
         if (e.key === "Enter") {
             submitGrammarAnswer($("#grammar-input").val());
+        }
+    });
+
+    $("#grammar-translation-check-btn").click(function () {
+        submitTranslationAnswer();
+    });
+
+    $("#grammar-translation-input").on("keydown", function (e) {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            submitTranslationAnswer();
+        }
+    });
+
+    $("#grammar-why-btn").click(function () {
+        const $btn = $(this);
+        const $box = $("#grammar-why-box");
+        const item = questions[currentIndex];
+        if (!item) return;
+
+        if (!$box.hasClass("hidden") && item.deepExplanation) {
+            $box.addClass("hidden");
+            $btn.text("Чому так?");
+            return;
+        }
+        fetchDeepExplanation(currentIndex, $btn, $box);
+    });
+
+    $("#grammar-speak-btn").click(function (e) {
+        e.stopPropagation();
+        const text = $(this).data("text");
+        if (text && window.TrainerSpeech) {
+            window.TrainerSpeech.speak(text, $(this));
         }
     });
 
@@ -1151,6 +1715,7 @@ $(document).ready(function () {
 
         $("#settings-status").text("Збережено!");
         updateApiVisibility();
+        $(document).trigger("geminiSettingsUpdated");
 
         setTimeout(function () {
             $("#settings-modal").fadeOut(180);
