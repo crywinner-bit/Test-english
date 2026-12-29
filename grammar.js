@@ -3,6 +3,7 @@ const STORAGE_API_KEY = "englishTrainerGeminiKey";
 const STORAGE_MODEL_KEY = "englishTrainerGeminiModel";
 const STORAGE_MODELS_CACHE_KEY = "englishTrainerGeminiModelsCache";
 const STORAGE_SEEN_KEY = "englishTrainerSeenSentences";
+const STORAGE_GRAMMAR_DIR_KEY = "englishTrainerGrammarDirection";
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const GRAMMAR_BATCH_SIZE = 10;
 const TRANSLATION_BATCH_SIZE = 8;
@@ -56,12 +57,12 @@ const TRANSLATION_LIST_SCHEMA = {
     items: {
         type: "OBJECT",
         properties: {
-            ukSentence: { type: "STRING" },
+            sourceSentence: { type: "STRING" },
             referenceTranslation: { type: "STRING" },
             hintWords: { type: "STRING" },
             tag: { type: "STRING" }
         },
-        required: ["ukSentence", "referenceTranslation", "hintWords", "tag"]
+        required: ["sourceSentence", "referenceTranslation", "hintWords", "tag"]
     }
 };
 
@@ -207,6 +208,7 @@ const ZERO_ARTICLE_ALIASES = new Set(["-", "–", "—", "no article", "zero", "
 $(document).ready(function () {
     let activeGrammarSection = "tenses";
     let grammarMode = "choice";
+    let translationDirection = localStorage.getItem(STORAGE_GRAMMAR_DIR_KEY) === "en-ua" ? "en-ua" : "ua-en";
     let questions = [];
     let currentIndex = 0;
     let correctCount = 0;
@@ -219,6 +221,15 @@ $(document).ready(function () {
 
     function padTwo(num) {
         return String(num).padStart(2, "0");
+    }
+
+    function isGrammarEnToUa() {
+        return translationDirection === "en-ua";
+    }
+
+    function syncGrammarDirectionButtons() {
+        $(".grammar-dir-btn").removeClass("active");
+        $(`.grammar-dir-btn[data-grammar-dir="${translationDirection}"]`).addClass("active");
     }
 
     function getApiKey() {
@@ -743,6 +754,31 @@ $(document).ready(function () {
             ? "Do NOT repeat or closely paraphrase any of these previously used sentences:\n- " + avoidList.join("\n- ")
             : "Make every sentence completely original and varied.";
 
+        if (isGrammarEnToUa()) {
+            let extraEnGuidance = "";
+            if (sectionKey === "conditionals") {
+                extraEnGuidance = "Ensure 40-50% of English sentences start with the main clause first (no comma before if/unless/in case), and include 'unless', 'in case', 'as long as', 'provided that', mixed conditionals, and inversion (Had I..., Were I...) where appropriate.";
+            } else if (sectionKey === "tenses") {
+                extraEnGuidance = "Mix affirmative, negative, and question sentences, including subtle tense/aspect nuances (e.g. Past Perfect vs Past Simple, Present Perfect Continuous, stative verbs).";
+            } else if (sectionKey === "passive") {
+                extraEnGuidance = "Mix affirmative, negative, and question sentences, including modal passives (should have been, must be), phrasal verbs in passive, and natural English passive structures.";
+            }
+
+            return [
+                "You are an expert English grammar teacher for Ukrainian-speaking students.",
+                "Generate exactly " + (TRANSLATION_BATCH_SIZE + 2) + " natural, modern English sentences (B1-C1) for the student to translate into natural Ukrainian to practice understanding this grammar topic: " + topicInstruction,
+                extraEnGuidance,
+                "Use realistic contexts from these domains: " + themes + ".",
+                "Requirements for every item:",
+                "1. 'sourceSentence': a clear, natural English sentence that directly showcases the target grammar structure and its nuance.",
+                "2. 'referenceTranslation': one accurate, natural Ukrainian translation that faithfully conveys the exact tense, modality, condition, or voice nuance.",
+                "3. 'hintWords': 1-2 short vocabulary hints (e.g. 'audit — аудит') ONLY if the sentence contains an uncommon or C1 word; otherwise empty string ''. Do NOT reveal the grammar rule.",
+                "4. 'tag': short English label of the target grammar structure (e.g. 'Third Conditional', 'Modal Perfect Passive', 'Past Deduction').",
+                avoidText,
+                "Return ONLY a valid JSON array of objects with keys: sourceSentence, referenceTranslation, hintWords, tag."
+            ].join("\n");
+        }
+
         let extraGuidance = "";
         if (sectionKey === "conditionals") {
             extraGuidance = "Ensure 40-50% of Ukrainian sentences put the result clause first (e.g. 'Ми не встигнемо, якщо не вийдемо зараз') and include 'якщо не' (unless), 'про всяк випадок' (in case), 'за умови що' (as long as / provided that), and formal/mixed conditionals where appropriate.";
@@ -758,20 +794,38 @@ $(document).ready(function () {
             extraGuidance,
             "Use modern, realistic contexts from these domains: " + themes + ".",
             "Requirements for every item:",
-            "1. 'ukSentence': a clear, natural Ukrainian sentence (B1-B2+ level) whose natural English translation directly uses the target grammar structure.",
+            "1. 'sourceSentence': a clear, natural Ukrainian sentence (B1-B2+ level) whose natural English translation directly uses the target grammar structure.",
             "2. 'referenceTranslation': one accurate, natural English translation of the sentence.",
             "3. 'hintWords': 1-3 helpful English vocabulary words (base forms, e.g. 'deploy, deadline') ONLY if the sentence has a less common word; otherwise empty string ''. Do NOT give away the grammatical form.",
             "4. 'tag': short English label of the target grammar structure (e.g. 'Third Conditional', 'Present Perfect Passive', 'Past Deduction').",
             avoidText,
-            "Return ONLY a valid JSON array of objects with keys: ukSentence, referenceTranslation, hintWords, tag."
+            "Return ONLY a valid JSON array of objects with keys: sourceSentence, referenceTranslation, hintWords, tag."
         ].join("\n");
     }
 
     function buildTranslationEvalPrompt(item, userTranslation) {
+        if (isGrammarEnToUa()) {
+            return [
+                "You are an encouraging, precise English-to-Ukrainian teacher evaluating a student's Ukrainian translation of an English sentence.",
+                "Target grammar section: " + activeGrammarSection + " (" + item.tag + ").",
+                "Original English sentence: " + item.sourceSentence,
+                "Reference Ukrainian translation: " + item.referenceTranslation,
+                "Student's Ukrainian translation: " + userTranslation,
+                "Evaluation rules:",
+                "1. Accept alternative natural Ukrainian translations if they accurately convey both the meaning AND the exact English grammar nuance (tense/aspect, modality certainty vs regret, real vs unreal condition, passive focus, phrasal verb meaning).",
+                "2. Set 'isCorrect' to true if the Ukrainian translation is accurate and natural; false if the student misunderstood the English grammar structure (e.g. confused 'must have' with 'should have', missed 'unless', got the time frame wrong) or distorted the meaning.",
+                "3. 'verdict': short Ukrainian label — strictly one of: 'Відмінно', 'Вірно (з нюансом)', 'Майже вірно', or 'Є помилки'.",
+                "4. 'corrected': minimally corrected Ukrainian version of the student's translation (or their clean sentence if already accurate).",
+                "5. 'naturalVersion': the most natural, idiomatic Ukrainian translation of the English sentence.",
+                "6. 'explanation': concise 2-3 sentence feedback in Ukrainian explaining which English grammar nuance was captured or missed.",
+                "Return ONLY a valid JSON object with keys: isCorrect, verdict, corrected, naturalVersion, explanation."
+            ].join("\n");
+        }
+
         return [
             "You are an encouraging, precise English teacher evaluating a Ukrainian student's full-sentence English translation.",
             "Target grammar section: " + activeGrammarSection + " (" + item.tag + ").",
-            "Original Ukrainian sentence: " + item.ukSentence,
+            "Original Ukrainian sentence: " + item.sourceSentence,
             "Reference translation: " + item.referenceTranslation,
             "Student's English translation: " + userTranslation,
             "Evaluation rules:",
@@ -787,13 +841,26 @@ $(document).ready(function () {
 
     function buildWhyPrompt(item, userAnswer) {
         if (grammarMode === "translation") {
+            if (isGrammarEnToUa()) {
+                return [
+                    "Ти викладач англійської мови для україномовного студента.",
+                    "Коротко й зрозуміло (3–4 речення українською, без зайвої води та без Markdown-заголовків) поясни:",
+                    "1) Який саме граматичний відтінок чи конструкцію в англійському реченні студент передав неточно.",
+                    "2) Як працює ця англійська конструкція і як її правильно перекладати українською.",
+                    "3) Коротка порада, на що звертати увагу наступного разу.",
+                    "Англійське речення: " + item.sourceSentence,
+                    "Переклад студента: " + userAnswer,
+                    "Еталонний переклад: " + (item.referenceTranslation || ""),
+                    "Тема: " + (item.tag || activeGrammarSection)
+                ].join("\n");
+            }
             return [
                 "Ти викладач англійської мови для україномовного студента.",
-                "Коротко й зрозуміло (3–4 речення українською, без зайвої води) поясни:",
+                "Коротко й зрозуміло (3–4 речення українською, без зайвої води та без Markdown-заголовків) поясни:",
                 "1) Чому переклад студента містить помилку або звучить неприродно.",
                 "2) Яке саме граматичне правило або маркер часу/конструкції тут працює.",
                 "3) Коротка порада, як не помилятися в подібних реченнях.",
-                "Українське речення: " + item.ukSentence,
+                "Українське речення: " + item.sourceSentence,
                 "Переклад студента: " + userAnswer,
                 "Еталон / виправлений варіант: " + (item.referenceTranslation || ""),
                 "Тема: " + (item.tag || activeGrammarSection)
@@ -976,6 +1043,9 @@ $(document).ready(function () {
     function getCompletedGrammarSentence(item) {
         if (!item) return "";
         if (grammarMode === "translation") {
+            if (isGrammarEnToUa()) {
+                return item.sourceSentence || "";
+            }
             const ev = evalResults[currentIndex];
             if (ev && ev.naturalVersion) return ev.naturalVersion;
             if (ev && ev.corrected) return ev.corrected;
@@ -1010,7 +1080,7 @@ $(document).ready(function () {
 
         const topicValue = $("#grammar-topic-select").val();
         const isTranslation = grammarMode === "translation";
-        const bucketKey = activeGrammarSection + ":" + (isTranslation ? "translation" : "blank");
+        const bucketKey = activeGrammarSection + ":" + (isTranslation ? "translation-" + translationDirection : "blank");
         const seenList = getSeenForBucket(bucketKey);
         const seenSet = new Set(seenList.map(normalizeSignature));
 
@@ -1020,7 +1090,9 @@ $(document).ready(function () {
         $("#grammar-tag").addClass("hidden");
         $("#grammar-vocab-hint").addClass("hidden").text("");
         $("#grammar-sentence").text(isTranslation
-            ? "Gemini створює українські речення для перекладу..."
+            ? (isGrammarEnToUa()
+                ? "Gemini створює англійські речення для перекладу..."
+                : "Gemini створює українські речення для перекладу...")
             : "Gemini генерує нові унікальні речення...");
         $("#grammar-hint").text("Зачекайте кілька секунд");
         $("#grammar-choice-wrapper").empty();
@@ -1038,19 +1110,21 @@ $(document).ready(function () {
                 const newSeenEntries = [...seenList];
 
                 for (const item of rawItems) {
-                    if (!item || !item.ukSentence || !item.referenceTranslation) {
+                    const srcText = item && (item.sourceSentence || item.ukSentence || item.enSentence);
+                    if (!item || !srcText || !item.referenceTranslation) {
                         continue;
                     }
-                    const signature = normalizeSignature(item.ukSentence);
+                    const cleanSource = String(srcText).trim();
+                    const signature = normalizeSignature(cleanSource);
                     if (!signature || seenSet.has(signature)) {
                         continue;
                     }
 
                     seenSet.add(signature);
-                    newSeenEntries.push(String(item.ukSentence).trim());
+                    newSeenEntries.push(cleanSource);
 
                     freshQuestions.push({
-                        ukSentence: String(item.ukSentence).trim(),
+                        sourceSentence: cleanSource,
                         referenceTranslation: String(item.referenceTranslation).trim(),
                         hintWords: String(item.hintWords || "").trim(),
                         tag: String(item.tag || "").trim(),
@@ -1150,14 +1224,17 @@ $(document).ready(function () {
     }
 
     function updateGrammarModeUI() {
+        const isTranslation = grammarMode === "translation";
         $("#grammar-choice-wrapper").toggleClass("hidden", grammarMode !== "choice");
         $("#grammar-typing-wrapper").toggleClass("hidden", grammarMode !== "typing");
-        $("#grammar-translation-wrapper").toggleClass("hidden", grammarMode !== "translation");
+        $("#grammar-translation-wrapper").toggleClass("hidden", !isTranslation);
+        $("#grammar-translation-dir-bar").toggleClass("hidden", !isTranslation);
+        syncGrammarDirectionButtons();
 
         const badges = {
             choice: "4 CHOICE",
             typing: "TYPING",
-            translation: "AI TRANSLATION"
+            translation: isGrammarEnToUa() ? "AI TRANSLATION · EN→UA" : "AI TRANSLATION · UA→EN"
         };
         $("#grammar-mode-badge").text(badges[grammarMode] || "GRAMMAR");
 
@@ -1165,6 +1242,13 @@ $(document).ready(function () {
             ? "Впишіть a, an, the або - (без артикля)..."
             : "Впишіть пропущену форму...";
         $("#grammar-input").attr("placeholder", placeholder);
+
+        $("#grammar-translation-input").attr(
+            "placeholder",
+            isGrammarEnToUa()
+                ? "Перекладіть речення українською..."
+                : "Перекладіть речення англійською..."
+        );
     }
 
     function renderCurrentQuestion() {
@@ -1201,11 +1285,13 @@ $(document).ready(function () {
         }
 
         if (grammarMode === "translation") {
-            $("#grammar-sentence").text(item.ukSentence);
+            $("#grammar-sentence").text(item.sourceSentence);
             if (item.hintWords) {
-                $("#grammar-vocab-hint").text("Ключові слова: " + item.hintWords).removeClass("hidden");
+                $("#grammar-vocab-hint").text((isGrammarEnToUa() ? "Словник: " : "Ключові слова: ") + item.hintWords).removeClass("hidden");
             }
-            $("#grammar-hint").text("Перекладіть речення повністю англійською — Gemini перевірить граматику й природність");
+            $("#grammar-hint").text(isGrammarEnToUa()
+                ? "Перекладіть речення природною українською, передаючи граматичний відтінок — Gemini перевірить точність"
+                : "Перекладіть речення повністю англійською — Gemini перевірить граматику й природність");
 
             if (answered) {
                 $("#grammar-translation-input").val(userAnswers[currentIndex]).prop("disabled", true);
@@ -1240,7 +1326,7 @@ $(document).ready(function () {
             updateGrammarSpeakButton(getCompletedGrammarSentence(item));
         } else {
             $("#grammar-feedback").addClass("hidden");
-            updateGrammarSpeakButton("");
+            updateGrammarSpeakButton(grammarMode === "translation" && isGrammarEnToUa() ? item.sourceSentence : "");
         }
     }
 
@@ -1319,10 +1405,10 @@ $(document).ready(function () {
             $("#grammar-feedback-status").text((isCorrect ? "ВІРНО · " : "РОЗБІР · ") + verdict);
 
             if (ev && ev.corrected) {
-                $corrected.append($("<strong>").text("Виправлений варіант:")).append(document.createTextNode(ev.corrected)).removeClass("hidden");
+                $corrected.append($("<strong>").text(isGrammarEnToUa() ? "Точніший варіант:" : "Виправлений варіант:")).append(document.createTextNode(ev.corrected)).removeClass("hidden");
             }
             if (ev && ev.naturalVersion) {
-                $natural.append($("<strong>").text("Як скаже носій:")).append(document.createTextNode(ev.naturalVersion)).removeClass("hidden");
+                $natural.append($("<strong>").text(isGrammarEnToUa() ? "Природний переклад:" : "Як скаже носій:")).append(document.createTextNode(ev.naturalVersion)).removeClass("hidden");
             }
             if (ev && ev.explanation) {
                 $explanation.text(ev.explanation);
@@ -1388,7 +1474,9 @@ $(document).ready(function () {
 
         const rawInput = $("#grammar-translation-input").val().trim();
         if (!rawInput) {
-            $("#grammar-error").text("Напишіть ваш переклад англійською!");
+            $("#grammar-error").text(isGrammarEnToUa()
+                ? "Напишіть ваш переклад українською!"
+                : "Напишіть ваш переклад англійською!");
             return;
         }
 
@@ -1474,7 +1562,7 @@ $(document).ready(function () {
 
                 if (grammarMode === "translation") {
                     const ev = evalResults[i];
-                    $row.append($("<span>").addClass("mistake-ua").text(q.ukSentence));
+                    $row.append($("<span>").addClass("mistake-ua").text(q.sourceSentence));
                     $row.append($("<span>").addClass("mistake-user").text(userAnswers[i]));
                     $row.append($("<span>").addClass("mistake-correct").text("→ " + ((ev && ev.naturalVersion) || q.referenceTranslation)));
                     if (ev && ev.explanation) {
@@ -1599,6 +1687,31 @@ $(document).ready(function () {
         }
 
         renderCurrentQuestion();
+    });
+
+    $(".grammar-dir-btn").click(function () {
+        const nextDir = $(this).data("grammar-dir");
+        if (!nextDir || nextDir === translationDirection) return;
+
+        translationDirection = nextDir;
+        localStorage.setItem(STORAGE_GRAMMAR_DIR_KEY, translationDirection);
+        syncGrammarDirectionButtons();
+
+        questions = [];
+        currentIndex = 0;
+        correctCount = 0;
+        wrongCount = 0;
+        questionStates = [];
+        userAnswers = [];
+        evalResults = [];
+        $("#grammar-correct-count").text(0);
+        $("#grammar-wrong-count").text(0);
+
+        if (getApiKey()) {
+            fetchGrammarBatch();
+        } else {
+            renderCurrentQuestion();
+        }
     });
 
     $("#generate-grammar-btn").click(function () {
