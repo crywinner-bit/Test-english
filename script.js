@@ -419,7 +419,17 @@ $(document).ready(async function () {
     let userAnswers = [];
     let isShowingTranslation = false;
     let hasRevealedCard = false;
-    let isClozeLoading = false;
+    let activeClozeRequestId = 0;
+    let activeClozeController = null;
+
+    function cancelPendingClozeRequest() {
+        activeClozeRequestId++;
+        if (activeClozeController) {
+            activeClozeController.abort();
+            activeClozeController = null;
+        }
+        $("#vocab-refresh-btn").prop("disabled", false).text("Оновити");
+    }
     let autoNextTimer = null;
     let preferredEnglishVoice = null;
 
@@ -748,6 +758,7 @@ $(document).ready(async function () {
 
     async function startClozeSession(customWords) {
         clearTimeout(autoNextTimer);
+        cancelPendingClozeRequest();
         updateModeInterface();
         updateSrsUI();
 
@@ -755,8 +766,6 @@ $(document).ready(async function () {
             updateVocabApiVisibility();
             return;
         }
-
-        if (isClozeLoading) return;
 
         let sourceWords = Array.isArray(customWords) && customWords.length > 0
             ? customWords.slice(0, CLOZE_BATCH_SIZE)
@@ -775,10 +784,25 @@ $(document).ready(async function () {
             }
         }
 
-        isClozeLoading = true;
+        const requestId = activeClozeRequestId;
+        const controller = new AbortController();
+        activeClozeController = controller;
+
+        clozeQuestions = [];
+        testWords = [];
+        cardStates = [];
+        userAnswers = [];
+        currentIndex = 0;
+        correctCount = 0;
+        wrongCount = 0;
+        $("#correct-count").text(0);
+        $("#wrong-count").text(0);
+        $("#step-counter").text("00 / 00");
+
         $("#vocab-refresh-btn").prop("disabled", true).text("Генерація...");
         $("#validation-error").text("");
         $("#vocab-cloze-feedback").addClass("hidden");
+        $("#word-card").removeClass("card-correct card-wrong card-flipped");
         $("#card-subword").text("").addClass("hidden");
         $("#current-word").text("Gemini генерує речення з вашими словами...");
         $("#card-hint").text("Зачекайте кілька секунд");
@@ -789,7 +813,13 @@ $(document).ready(async function () {
 
         try {
             const promptText = buildClozePrompt(sourceWords);
-            const rawItems = await window.TrainerGemini.requestJson(promptText, CLOZE_SCHEMA);
+            const rawItems = await window.TrainerGemini.requestJson(promptText, CLOZE_SCHEMA, {
+                signal: controller.signal
+            });
+            if (requestId !== activeClozeRequestId || currentMode !== "cloze") {
+                return;
+            }
+
             const wordLookup = new Map(sourceWords.map(w => [w.en.toLowerCase(), w]));
             const built = [];
 
@@ -827,6 +857,10 @@ $(document).ready(async function () {
                 throw new Error("Не вдалося згенерувати контекстні речення. Спробуйте ще раз.");
             }
 
+            if (requestId !== activeClozeRequestId || currentMode !== "cloze") {
+                return;
+            }
+
             clozeQuestions = built;
             testWords = built.map(b => ({ en: b.en, ua: b.ua }));
             currentTestSize = built.length;
@@ -841,17 +875,23 @@ $(document).ready(async function () {
             $("#result-modal").fadeOut(180);
             showWord();
         } catch (error) {
+            if ((error && error.name === "AbortError") || requestId !== activeClozeRequestId) {
+                return;
+            }
             $("#current-word").text("Не вдалося створити контекстний тест");
             $("#card-hint").text("Перевірте API-ключ або спробуйте ще раз");
             $("#validation-error").text(error.message);
         } finally {
-            isClozeLoading = false;
-            $("#vocab-refresh-btn").prop("disabled", false).text("Оновити");
+            if (requestId === activeClozeRequestId) {
+                activeClozeController = null;
+                $("#vocab-refresh-btn").prop("disabled", false).text("Оновити");
+            }
         }
     }
 
     async function startGame(shouldReloadSheet = true, customClozeWords = null) {
         clearTimeout(autoNextTimer);
+        cancelPendingClozeRequest();
         updateModeInterface();
         updateCardSpeakButton("");
 
@@ -1292,7 +1332,9 @@ $(document).ready(async function () {
         $("#cloze-submode-bar .cloze-submode-btn").removeClass("active");
         $(this).addClass("active");
         updateModeInterface();
-        showWord();
+        if (!activeClozeController) {
+            showWord();
+        }
     });
 
     $(".vocab-dir-btn").click(function () {

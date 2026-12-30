@@ -216,8 +216,31 @@ $(document).ready(function () {
     let questionStates = [];
     let userAnswers = [];
     let evalResults = [];
-    let isLoading = false;
     let isEvaluating = false;
+    let activeBatchRequestId = 0;
+    let activeBatchController = null;
+    let activeEvalRequestId = 0;
+    let activeEvalController = null;
+    let activeWhyController = null;
+
+    function cancelPendingGrammarRequests() {
+        activeBatchRequestId++;
+        if (activeBatchController) {
+            activeBatchController.abort();
+            activeBatchController = null;
+        }
+        activeEvalRequestId++;
+        if (activeEvalController) {
+            activeEvalController.abort();
+            activeEvalController = null;
+        }
+        if (activeWhyController) {
+            activeWhyController.abort();
+            activeWhyController = null;
+        }
+        isEvaluating = false;
+        $("#generate-grammar-btn").prop("disabled", false).text("Нові речення");
+    }
 
     function padTwo(num) {
         return String(num).padStart(2, "0");
@@ -913,8 +936,8 @@ $(document).ready(function () {
         return parsed;
     }
 
-    async function sendGenerateRequest(endpoint, apiKey, promptText, thinkingLevel, responseSchema, isJson, temperature) {
-        const response = await fetch(endpoint, {
+    async function sendGenerateRequest(endpoint, apiKey, promptText, thinkingLevel, responseSchema, isJson, temperature, signal) {
+        const fetchOptions = {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -927,7 +950,11 @@ $(document).ready(function () {
                 }],
                 generationConfig: buildGenerationConfig(thinkingLevel, responseSchema, isJson, temperature)
             })
-        });
+        };
+        if (signal) {
+            fetchOptions.signal = signal;
+        }
+        const response = await fetch(endpoint, fetchOptions);
 
         const rawResponseText = await response.text();
         let payload = null;
@@ -958,11 +985,12 @@ $(document).ready(function () {
         const modelName = getSelectedModel();
         const isJson = opts.isJson !== false;
         const temperature = typeof opts.temperature === "number" ? opts.temperature : 0.85;
+        const signal = opts.signal || null;
         const endpoint = ["https:", "", API_HOST, "v1beta", "models", encodeURIComponent(modelName) + ":generateContent"].join("/");
 
         let appliedThinkingLevel = getThinkingLevelForModel(modelName);
         let appliedSchema = isJson ? (opts.schema || null) : null;
-        let result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, appliedSchema, isJson, temperature);
+        let result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, appliedSchema, isJson, temperature, signal);
 
         if (!result.response.ok && result.response.status === 400) {
             const errMsg = result.payload && result.payload.error && result.payload.error.message
@@ -971,7 +999,7 @@ $(document).ready(function () {
 
             if (errMsg.includes("schema") && appliedSchema) {
                 appliedSchema = null;
-                result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, null, isJson, temperature);
+                result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, null, isJson, temperature, signal);
             }
 
             const errMsgAfterSchema = result.payload && result.payload.error && result.payload.error.message
@@ -981,11 +1009,11 @@ $(document).ready(function () {
             if (!result.response.ok && result.response.status === 400 && errMsgAfterSchema.includes("thinking")) {
                 if (appliedThinkingLevel === "minimal") {
                     appliedThinkingLevel = "low";
-                    result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, appliedSchema, isJson, temperature);
+                    result = await sendGenerateRequest(endpoint, apiKey, promptText, appliedThinkingLevel, appliedSchema, isJson, temperature, signal);
                 }
                 if (!result.response.ok && result.response.status === 400) {
                     appliedThinkingLevel = null;
-                    result = await sendGenerateRequest(endpoint, apiKey, promptText, null, appliedSchema, isJson, temperature);
+                    result = await sendGenerateRequest(endpoint, apiKey, promptText, null, appliedSchema, isJson, temperature, signal);
                 }
             }
         }
@@ -1031,7 +1059,8 @@ $(document).ready(function () {
             const rawText = await executeGeminiCall(promptText, {
                 isJson: true,
                 schema: schema,
-                temperature: opts.temperature
+                temperature: opts.temperature,
+                signal: opts.signal
             });
             return parseGeminiJson(rawText, expectArray);
         },
@@ -1039,7 +1068,8 @@ $(document).ready(function () {
             const opts = options || {};
             const rawText = await executeGeminiCall(promptText, {
                 isJson: false,
-                temperature: typeof opts.temperature === "number" ? opts.temperature : 0.4
+                temperature: typeof opts.temperature === "number" ? opts.temperature : 0.4,
+                signal: opts.signal
             });
             return String(rawText).trim();
         }
@@ -1056,9 +1086,11 @@ $(document).ready(function () {
             if (ev && ev.corrected) return ev.corrected;
             return item.referenceTranslation || "";
         }
-        const rawFilled = item.sentence
-            .replace(/___\s*\([^)]*\)/g, item.answer === "-" ? "" : item.answer)
-            .replace(/___/g, item.answer === "-" ? "" : item.answer)
+        const baseSentence = String(item.sentence || "");
+        const baseAnswer = String(item.answer || "");
+        const rawFilled = baseSentence
+            .replace(/___\s*\([^)]*\)/g, baseAnswer === "-" ? "" : baseAnswer)
+            .replace(/___/g, baseAnswer === "-" ? "" : baseAnswer)
             .replace(/\s+/g, " ")
             .trim();
         return rawFilled;
@@ -1076,43 +1108,67 @@ $(document).ready(function () {
     async function fetchGrammarBatch() {
         const apiKey = getApiKey();
         if (!apiKey) {
+            cancelPendingGrammarRequests();
             updateApiVisibility();
             return;
         }
 
-        if (isLoading) return;
-        isLoading = true;
+        cancelPendingGrammarRequests();
+        const requestId = activeBatchRequestId;
+        const controller = new AbortController();
+        activeBatchController = controller;
 
+        const targetSection = activeGrammarSection;
         const topicValue = $("#grammar-topic-select").val();
         const isTranslation = grammarMode === "translation";
-        const bucketKey = activeGrammarSection + ":" + (isTranslation ? "translation-" + translationDirection : "blank");
+        const targetDirection = translationDirection;
+        const bucketKey = targetSection + ":" + (isTranslation ? "translation-" + targetDirection : "blank");
         const seenList = getSeenForBucket(bucketKey);
         const seenSet = new Set(seenList.map(normalizeSignature));
 
+        questions = [];
+        currentIndex = 0;
+        correctCount = 0;
+        wrongCount = 0;
+        questionStates = [];
+        userAnswers = [];
+        evalResults = [];
+        $("#grammar-correct-count").text(0);
+        $("#grammar-wrong-count").text(0);
+
+        updateGrammarModeUI();
         $("#generate-grammar-btn").prop("disabled", true).text("Генерація...");
         $("#grammar-error").text("");
         $("#grammar-feedback").addClass("hidden");
         $("#grammar-tag").addClass("hidden");
+        $("#grammar-card").removeClass("card-correct card-wrong");
         $("#grammar-vocab-hint").addClass("hidden").text("");
         $("#grammar-sentence").text(isTranslation
-            ? (isGrammarEnToUa()
+            ? (targetDirection === "en-ua"
                 ? "Gemini створює англійські речення для перекладу..."
                 : "Gemini створює українські речення для перекладу...")
             : "Gemini генерує нові унікальні речення...");
         $("#grammar-hint").text("Зачекайте кілька секунд");
+        $("#grammar-step-counter").text("00 / 00");
         $("#grammar-choice-wrapper").empty();
         $("#grammar-input").val("").prop("disabled", true);
         $("#grammar-check-btn").prop("disabled", true);
         $("#grammar-translation-input").val("").prop("disabled", true);
-        $("#grammar-translation-check-btn").prop("disabled", true);
+        $("#grammar-translation-check-btn").prop("disabled", true).text("Перевірити з AI");
         updateGrammarSpeakButton("");
 
         try {
+            let freshQuestions = [];
+            const newSeenEntries = [...seenList];
+
             if (isTranslation) {
-                const promptText = buildTranslationBatchPrompt(activeGrammarSection, topicValue, seenList);
-                const rawItems = shuffleList(await window.TrainerGemini.requestJson(promptText, TRANSLATION_LIST_SCHEMA, { expectArray: true }));
-                const freshQuestions = [];
-                const newSeenEntries = [...seenList];
+                const promptText = buildTranslationBatchPrompt(targetSection, topicValue, seenList);
+                const rawItems = shuffleList(await window.TrainerGemini.requestJson(promptText, TRANSLATION_LIST_SCHEMA, {
+                    expectArray: true,
+                    signal: controller.signal
+                }));
+
+                if (requestId !== activeBatchRequestId) return;
 
                 for (const item of rawItems) {
                     const srcText = item && (item.sourceSentence || item.ukSentence || item.enSentence);
@@ -1144,14 +1200,14 @@ $(document).ready(function () {
                 if (freshQuestions.length === 0) {
                     throw new Error("Не вдалося отримати нові унікальні речення для перекладу. Спробуйте ще раз.");
                 }
-
-                saveSeenForBucket(bucketKey, newSeenEntries);
-                questions = freshQuestions;
             } else {
-                const promptText = buildPrompt(activeGrammarSection, topicValue, seenList);
-                const rawItems = shuffleList(await window.TrainerGemini.requestJson(promptText, GRAMMAR_LIST_SCHEMA, { expectArray: true }));
-                const freshQuestions = [];
-                const newSeenEntries = [...seenList];
+                const promptText = buildPrompt(targetSection, topicValue, seenList);
+                const rawItems = shuffleList(await window.TrainerGemini.requestJson(promptText, GRAMMAR_LIST_SCHEMA, {
+                    expectArray: true,
+                    signal: controller.signal
+                }));
+
+                if (requestId !== activeBatchRequestId) return;
 
                 for (const item of rawItems) {
                     if (!item || !item.sentence || !item.answer || !Array.isArray(item.options)) {
@@ -1164,12 +1220,12 @@ $(document).ready(function () {
                     }
 
                     const rawAnswer = String(item.answer).trim();
-                    const cleanAnswer = activeGrammarSection === "articles" && ZERO_ARTICLE_ALIASES.has(rawAnswer.toLowerCase())
+                    const cleanAnswer = targetSection === "articles" && ZERO_ARTICLE_ALIASES.has(rawAnswer.toLowerCase())
                         ? "-"
                         : rawAnswer;
 
                     let finalOptions;
-                    if (activeGrammarSection === "articles") {
+                    if (targetSection === "articles") {
                         finalOptions = ["a", "an", "the", "-"];
                     } else {
                         const optionSet = new Set(item.options.map(opt => String(opt).trim()).filter(Boolean));
@@ -1202,11 +1258,12 @@ $(document).ready(function () {
                 if (freshQuestions.length === 0) {
                     throw new Error("Не вдалося отримати нові унікальні речення. Спробуйте ще раз.");
                 }
-
-                saveSeenForBucket(bucketKey, newSeenEntries);
-                questions = freshQuestions;
             }
 
+            if (requestId !== activeBatchRequestId) return;
+
+            saveSeenForBucket(bucketKey, newSeenEntries);
+            questions = freshQuestions;
             currentIndex = 0;
             correctCount = 0;
             wrongCount = 0;
@@ -1219,12 +1276,17 @@ $(document).ready(function () {
             $("#grammar-result-modal").fadeOut(180);
             renderCurrentQuestion();
         } catch (error) {
+            if ((error && error.name === "AbortError") || requestId !== activeBatchRequestId) {
+                return;
+            }
             $("#grammar-sentence").text("Не вдалося завантажити завдання");
             $("#grammar-hint").text("Перевірте API-ключ або спробуйте ще раз");
             $("#grammar-error").text(error.message);
         } finally {
-            isLoading = false;
-            $("#generate-grammar-btn").prop("disabled", false).text("Нові речення");
+            if (requestId === activeBatchRequestId) {
+                activeBatchController = null;
+                $("#generate-grammar-btn").prop("disabled", false).text("Нові речення");
+            }
         }
     }
 
@@ -1290,7 +1352,8 @@ $(document).ready(function () {
         }
 
         if (grammarMode === "translation") {
-            $("#grammar-sentence").text(item.sourceSentence);
+            const sourceText = String(item.sourceSentence || "");
+            $("#grammar-sentence").text(sourceText);
             if (item.hintWords) {
                 $("#grammar-vocab-hint").text((isGrammarEnToUa() ? "Словник: " : "Ключові слова: ") + item.hintWords).removeClass("hidden");
             }
@@ -1302,17 +1365,17 @@ $(document).ready(function () {
                 $("#grammar-translation-input").val(userAnswers[currentIndex]).prop("disabled", true);
                 $("#grammar-translation-check-btn").prop("disabled", true).text("Перевірити з AI");
             } else {
-                $("#grammar-translation-input").val("").prop("disabled", false).focus();
-                $("#grammar-translation-check-btn").prop("disabled", false).text("Перевірити з AI");
+                $("#grammar-translation-input").val("").prop("disabled", !sourceText).focus();
+                $("#grammar-translation-check-btn").prop("disabled", !sourceText).text("Перевірити з AI");
             }
         } else if (grammarMode === "choice") {
-            $("#grammar-sentence").text(item.sentence);
+            $("#grammar-sentence").text(String(item.sentence || ""));
             $("#grammar-hint").text(activeGrammarSection === "articles"
                 ? "Оберіть артикль або «-» (клавіші 1–4)"
                 : "Оберіть правильний варіант для пропуску (клавіші 1–4)");
             renderGrammarChoices(item, answered);
         } else {
-            $("#grammar-sentence").text(item.sentence);
+            $("#grammar-sentence").text(String(item.sentence || ""));
             $("#grammar-hint").text(activeGrammarSection === "articles"
                 ? "Впишіть a, an, the або - і натисніть Enter"
                 : "Впишіть пропущену форму і натисніть Enter");
@@ -1338,6 +1401,7 @@ $(document).ready(function () {
     function renderGrammarChoices(item, answered) {
         const $wrapper = $("#grammar-choice-wrapper");
         $wrapper.empty();
+        if (!item || !Array.isArray(item.options)) return;
 
         const selected = userAnswers[currentIndex];
 
@@ -1376,17 +1440,36 @@ $(document).ready(function () {
             return;
         }
 
+        if (activeWhyController) {
+            activeWhyController.abort();
+        }
+        const controller = new AbortController();
+        activeWhyController = controller;
+        const batchIdAtStart = activeBatchRequestId;
+
         $button.prop("disabled", true).text("Аналізую...");
         try {
             const promptText = buildWhyPrompt(item, userAnswers[questionIdx] || "");
-            const explanation = await window.TrainerGemini.requestText(promptText, { temperature: 0.35 });
+            const explanation = await window.TrainerGemini.requestText(promptText, {
+                temperature: 0.35,
+                signal: controller.signal
+            });
+            if (batchIdAtStart !== activeBatchRequestId || questions[questionIdx] !== item) {
+                return;
+            }
             item.deepExplanation = explanation;
             $box.text(explanation).removeClass("hidden");
             $button.text("Сховати розбір");
         } catch (error) {
+            if ((error && error.name === "AbortError") || batchIdAtStart !== activeBatchRequestId) {
+                return;
+            }
             $box.text("Не вдалося отримати розбір: " + error.message).removeClass("hidden");
             $button.text("Чому так?");
         } finally {
+            if (activeWhyController === controller) {
+                activeWhyController = null;
+            }
             $button.prop("disabled", false);
         }
     }
@@ -1481,6 +1564,10 @@ $(document).ready(function () {
     async function submitTranslationAnswer() {
         if (questions.length === 0 || questionStates[currentIndex] !== null || isEvaluating) return;
 
+        const idx = currentIndex;
+        const item = questions[idx];
+        if (!item || !item.sourceSentence) return;
+
         const rawInput = $("#grammar-translation-input").val().trim();
         if (!rawInput) {
             $("#grammar-error").text(isGrammarEnToUa()
@@ -1489,8 +1576,14 @@ $(document).ready(function () {
             return;
         }
 
-        const idx = currentIndex;
-        const item = questions[idx];
+        const batchIdAtSubmit = activeBatchRequestId;
+        const evalId = ++activeEvalRequestId;
+        if (activeEvalController) {
+            activeEvalController.abort();
+        }
+        const controller = new AbortController();
+        activeEvalController = controller;
+
         isEvaluating = true;
         $("#grammar-error").text("");
         $("#grammar-translation-input").prop("disabled", true);
@@ -1500,17 +1593,23 @@ $(document).ready(function () {
             const promptText = buildTranslationEvalPrompt(item, rawInput);
             const ev = await window.TrainerGemini.requestJson(promptText, TRANSLATION_EVAL_SCHEMA, {
                 expectArray: false,
-                temperature: 0.25
+                temperature: 0.25,
+                signal: controller.signal
             });
 
+            if (batchIdAtSubmit !== activeBatchRequestId || evalId !== activeEvalRequestId || questions[idx] !== item) {
+                return;
+            }
+
             const isCorrect = Boolean(ev && ev.isCorrect);
+            const fallbackRef = String(item.referenceTranslation || "").trim();
             userAnswers[idx] = rawInput;
             questionStates[idx] = isCorrect;
             evalResults[idx] = {
                 isCorrect: isCorrect,
                 verdict: String((ev && ev.verdict) || (isCorrect ? "Вірно" : "Є помилки")).trim(),
-                corrected: String((ev && ev.corrected) || item.referenceTranslation).trim(),
-                naturalVersion: String((ev && ev.naturalVersion) || item.referenceTranslation).trim(),
+                corrected: String((ev && ev.corrected) || fallbackRef).trim(),
+                naturalVersion: String((ev && ev.naturalVersion) || fallbackRef).trim(),
                 explanation: String((ev && ev.explanation) || "").trim()
             };
 
@@ -1531,14 +1630,24 @@ $(document).ready(function () {
             }
 
             if (!questionStates.includes(null)) {
-                setTimeout(showGrammarResults, 1500);
+                setTimeout(function () {
+                    if (batchIdAtSubmit === activeBatchRequestId) {
+                        showGrammarResults();
+                    }
+                }, 1500);
             }
         } catch (error) {
+            if ((error && error.name === "AbortError") || batchIdAtSubmit !== activeBatchRequestId || evalId !== activeEvalRequestId) {
+                return;
+            }
             $("#grammar-error").text("Помилка перевірки: " + error.message);
             $("#grammar-translation-input").prop("disabled", false);
             $("#grammar-translation-check-btn").prop("disabled", false).text("Перевірити з AI");
         } finally {
-            isEvaluating = false;
+            if (evalId === activeEvalRequestId) {
+                activeEvalController = null;
+                isEvaluating = false;
+            }
         }
     }
 
@@ -1636,12 +1745,16 @@ $(document).ready(function () {
     }
 
     $(document).on("mainSectionChanged", function (event, sectionName) {
-        if (!GRAMMAR_SECTIONS[sectionName]) return;
+        if (!GRAMMAR_SECTIONS[sectionName]) {
+            cancelPendingGrammarRequests();
+            return;
+        }
 
         const sectionChanged = activeGrammarSection !== sectionName;
         activeGrammarSection = sectionName;
 
         if (sectionChanged || $("#grammar-topic-select").children().length === 0) {
+            cancelPendingGrammarRequests();
             populateTopics(sectionName);
             questions = [];
             currentIndex = 0;
@@ -1665,6 +1778,8 @@ $(document).ready(function () {
     $("#grammar-topic-select").on("change", function () {
         if (getApiKey()) {
             fetchGrammarBatch();
+        } else {
+            cancelPendingGrammarRequests();
         }
     });
 
@@ -1678,6 +1793,7 @@ $(document).ready(function () {
         $(this).addClass("active");
 
         if (formatChanged) {
+            cancelPendingGrammarRequests();
             questions = [];
             currentIndex = 0;
             correctCount = 0;
@@ -1695,6 +1811,11 @@ $(document).ready(function () {
             return;
         }
 
+        if (activeBatchController) {
+            updateGrammarModeUI();
+            return;
+        }
+
         renderCurrentQuestion();
     });
 
@@ -1702,6 +1823,7 @@ $(document).ready(function () {
         const nextDir = $(this).data("grammar-dir");
         if (!nextDir || nextDir === translationDirection) return;
 
+        cancelPendingGrammarRequests();
         translationDirection = nextDir;
         localStorage.setItem(STORAGE_GRAMMAR_DIR_KEY, translationDirection);
         syncGrammarDirectionButtons();
