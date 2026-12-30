@@ -394,3 +394,7 @@ html.dark-theme .cloze-submode-btn.active { background: var(--accent); color: #1
     .translation-actions-row { justify-content: flex-end; }
     .vocab-cloze-text { font-size: 1.04rem !important; }
 }
+
+.why-actions-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.override-btn { border-color: var(--ok); color: var(--ok); }
+.override-btn:hover:not(:disabled) { background: var(--ok); border-color: var(--ok); color: #FFFFFF; }

@@ -806,35 +806,40 @@ $(document).ready(function () {
     function buildTranslationEvalPrompt(item, userTranslation) {
         if (isGrammarEnToUa()) {
             return [
-                "You are an encouraging, precise English-to-Ukrainian teacher evaluating a student's Ukrainian translation of an English sentence.",
+                "You are a fair, supportive English teacher checking whether the user understood an English sentence and its grammar nuance by translating it into Ukrainian.",
+                "IMPORTANT: This is an ENGLISH comprehension & grammar trainer, NOT a Ukrainian spelling or literary stylistics exam.",
                 "Target grammar section: " + activeGrammarSection + " (" + item.tag + ").",
                 "Original English sentence: " + item.sourceSentence,
                 "Reference Ukrainian translation: " + item.referenceTranslation,
-                "Student's Ukrainian translation: " + userTranslation,
+                "User's Ukrainian translation: " + userTranslation,
                 "Evaluation rules:",
-                "1. Accept alternative natural Ukrainian translations if they accurately convey both the meaning AND the exact English grammar nuance (tense/aspect, modality certainty vs regret, real vs unreal condition, passive focus, phrasal verb meaning).",
-                "2. Set 'isCorrect' to true if the Ukrainian translation is accurate and natural; false if the student misunderstood the English grammar structure (e.g. confused 'must have' with 'should have', missed 'unless', got the time frame wrong) or distorted the meaning.",
-                "3. 'verdict': short Ukrainian label — strictly one of: 'Відмінно', 'Вірно (з нюансом)', 'Майже вірно', or 'Є помилки'.",
-                "4. 'corrected': minimally corrected Ukrainian version of the student's translation (or their clean sentence if already accurate).",
-                "5. 'naturalVersion': the most natural, idiomatic Ukrainian translation of the English sentence.",
-                "6. 'explanation': concise 2-3 sentence feedback in Ukrainian explaining which English grammar nuance was captured or missed.",
+                "1. Focus primarily on whether the user understood the core meaning AND the English grammar nuance (tense/aspect, modality, condition type, passive focus, phrasal verb meaning).",
+                "2. Be LENIENT toward Ukrainian surface imperfections: NEVER mark 'isCorrect' as false merely for Ukrainian typos/case endings (e.g. 'сервере' instead of 'сервера'), punctuation, casual wording, or modern IT/colloquial anglicisms (e.g. 'крашнувся', 'задеплоїли', 'фіксити', 'бекенд').",
+                "3. Set 'isCorrect' to TRUE if the core meaning and English grammar nuance are conveyed correctly — even if there is a minor lexical slip, typo, or colloquial word (use verdict 'Відмінно' when clean, or 'Вірно (з нюансом)' when you want to suggest a cleaner/more precise Ukrainian phrasing).",
+                "4. Set 'isCorrect' to FALSE ONLY if the user clearly misunderstood the English grammar structure (e.g. wrong time frame, confused 'must have' with 'should have', missed 'unless', mixed up active/passive) or significantly distorted/omitted the core meaning.",
+                "5. 'verdict': short Ukrainian label — strictly one of: 'Відмінно', 'Вірно (з нюансом)', 'Майже вірно', or 'Є помилки'.",
+                "6. 'corrected': minimally polished Ukrainian version of the user's translation (or their sentence if already clean).",
+                "7. 'naturalVersion': a natural, idiomatic Ukrainian translation of the English sentence.",
+                "8. 'explanation': concise 2-3 sentence feedback in Ukrainian addressing the user directly (use 'Ти'/'Ви', NEVER talk in 3rd person like 'Студент...'). Briefly confirm what was understood well and gently note any nuance.",
                 "Return ONLY a valid JSON object with keys: isCorrect, verdict, corrected, naturalVersion, explanation."
             ].join("\n");
         }
 
         return [
-            "You are an encouraging, precise English teacher evaluating a Ukrainian student's full-sentence English translation.",
+            "You are a fair, supportive English teacher evaluating the user's full-sentence English translation.",
             "Target grammar section: " + activeGrammarSection + " (" + item.tag + ").",
             "Original Ukrainian sentence: " + item.sourceSentence,
             "Reference translation: " + item.referenceTranslation,
-            "Student's English translation: " + userTranslation,
+            "User's English translation: " + userTranslation,
             "Evaluation rules:",
-            "1. Accept alternative valid English translations if they accurately convey the Ukrainian meaning and are grammatically natural (do NOT mark wrong just for differing from the reference).",
-            "2. Set 'isCorrect' to true if the translation is grammatically sound and natural (minor punctuation/capitalization differences are fine); false if there is a grammar mistake, wrong tense/voice/conditional/article/modal, or broken meaning.",
-            "3. 'verdict': short Ukrainian label — strictly one of: 'Відмінно', 'Вірно (з нюансом)', 'Майже вірно', or 'Є помилки'.",
-            "4. 'corrected': minimally corrected version of the student's sentence (or the student's clean sentence if already accurate).",
-            "5. 'naturalVersion': how an educated native speaker would phrase this idea most naturally.",
-            "6. 'explanation': concise 2-3 sentence feedback in Ukrainian pointing out exact grammar/wording issues (or explaining why the natural phrasing sounds more idiomatic).",
+            "1. Accept alternative valid English translations and synonyms if they accurately convey the Ukrainian meaning and use valid English grammar (do NOT mark wrong just for differing from the reference).",
+            "2. Ignore trivial punctuation, capitalization, or a single harmless spelling typo that does not break grammar.",
+            "3. Set 'isCorrect' to TRUE if the target grammar structure is used correctly and the sentence clearly conveys the meaning (use 'Відмінно' when natural, or 'Вірно (з нюансом)' when there is only a minor stylistic or non-critical wording tweak).",
+            "4. Set 'isCorrect' to FALSE if there is a real grammar error (especially in the target structure: tense, voice, conditional, modal, article, phrasal verb) or the meaning is noticeably distorted.",
+            "5. 'verdict': short Ukrainian label — strictly one of: 'Відмінно', 'Вірно (з нюансом)', 'Майже вірно', or 'Є помилки'.",
+            "6. 'corrected': minimally corrected version of the user's English sentence (or their clean sentence if already accurate).",
+            "7. 'naturalVersion': how an educated native speaker would phrase this idea most naturally.",
+            "8. 'explanation': concise 2-3 sentence feedback in Ukrainian addressing the user directly (NEVER talk in 3rd person like 'Студент...'), clearly noting any grammar mistake or why the natural version sounds smoother.",
             "Return ONLY a valid JSON object with keys: isCorrect, verdict, corrected, naturalVersion, explanation."
         ].join("\n");
     }
@@ -843,7 +848,7 @@ $(document).ready(function () {
         if (grammarMode === "translation") {
             if (isGrammarEnToUa()) {
                 return [
-                    "Ти викладач англійської мови для україномовного студента.",
+                    "Ти викладач англійської мови. Звертайся напряму на «ти» або «ви» (не пиши у 3-й особі «студент»).",
                     "Коротко й зрозуміло (3–4 речення українською, без зайвої води та без Markdown-заголовків) поясни:",
                     "1) Який саме граматичний відтінок чи конструкцію в англійському реченні студент передав неточно.",
                     "2) Як працює ця англійська конструкція і як її правильно перекладати українською.",
@@ -1397,6 +1402,7 @@ $(document).ready(function () {
         const $explanation = $("#grammar-feedback-explanation").text("");
         const $whyWrap = $("#grammar-why-wrap").addClass("hidden");
         const $whyBtn = $("#grammar-why-btn").prop("disabled", false).text("Чому так?");
+        const $overrideBtn = $("#grammar-override-btn").addClass("hidden");
         const $whyBox = $("#grammar-why-box").addClass("hidden").text("");
 
         if (grammarMode === "translation") {
@@ -1429,6 +1435,9 @@ $(document).ready(function () {
 
         if (!isCorrect) {
             $whyWrap.removeClass("hidden");
+            if (grammarMode === "translation") {
+                $overrideBtn.removeClass("hidden");
+            }
             if (item.deepExplanation) {
                 $whyBox.text(item.deepExplanation).removeClass("hidden");
                 $whyBtn.text("Сховати розбір");
@@ -1751,6 +1760,23 @@ $(document).ready(function () {
             return;
         }
         fetchDeepExplanation(currentIndex, $btn, $box);
+    });
+
+    $("#grammar-override-btn").click(function () {
+        if (grammarMode !== "translation" || questionStates[currentIndex] !== false) return;
+
+        questionStates[currentIndex] = true;
+        wrongCount = Math.max(0, wrongCount - 1);
+        correctCount++;
+        $("#grammar-correct-count").text(correctCount);
+        $("#grammar-wrong-count").text(wrongCount);
+
+        if (evalResults[currentIndex]) {
+            evalResults[currentIndex].isCorrect = true;
+            evalResults[currentIndex].verdict = "Зараховано (сенс передано)";
+        }
+
+        renderCurrentQuestion();
     });
 
     $("#grammar-speak-btn").click(function (e) {
